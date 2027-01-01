@@ -12,6 +12,9 @@ const FILES = [
   'hero-idle-1.png', 'hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png',
   'hero-jump-1.png', 'hero-jump-2.png', 'hero-jump-3.png', 'hero-jump-4.png',
   'hero-attack-1.png', 'hero-attack-2.png', 'hero-attack-3.png', 'hero-attack-4.png', 'hero-attack-5.png',
+  'player-run-front-1.png', 'player-run-front-2.png', 'player-run-front-3.png', 'player-run-front-4.png',
+  'player-run-back-1.png', 'player-run-back-2.png', 'player-run-back-3.png', 'player-run-back-4.png',
+  'player-idle-1.png', 'player-front.png', 'player-back.png',
   'skeleton-1.png', 'skeleton-4.png', 'ghost-1.png', 'ghost-2.png', 'ghost-3.png', 'ghost-4.png',
   'big_demon_run_anim_f0.png', 'big_demon_run_anim_f1.png', 'big_demon_run_anim_f2.png', 'big_demon_run_anim_f3.png',
   'pumpkin_dude.png', 'doc.png'
@@ -163,8 +166,7 @@ function spawnMinion(level) {
   let kind, hp, speed;
   if (r < 0.4) { kind = 'pumpkin'; hp = 30; speed = 1.1; }
   else if (r < 0.7) { kind = 'doc'; hp = 40; speed = 1.0; }
-  else if (r < 0.85) { kind = 'ghost'; hp = 25; speed = 1.7; }
-  else { kind = 'skeleton'; hp = 50; speed = 1.25; }
+  else { kind = 'ghost'; hp = 25; speed = 1.7; }
   enemies.push({ x: p.x, y: p.y, hp, maxhp: hp, speed: speed * (1 + level * 0.12), kind, frame: 0, ft: 0, cool: 0 });
 }
 
@@ -320,6 +322,7 @@ function update() {
       if (!blocksAt(nx, me.y)) me.x = nx;
       if (!blocksAt(me.x, ny)) me.y = ny;
       if (dx) me.face = dx > 0 ? 1 : -1;
+      me.vert = Math.abs(dy) > Math.abs(dx) ? (dy < 0 ? 'back' : 'front') : 'side'; // up = back view, down = front view
       slashDir = Math.atan2(dy, dx) || slashDir;
       me.ft++; if (me.ft % 6 === 0) me.frame = (me.frame + 1) % 6;
     }
@@ -341,7 +344,7 @@ function update() {
       if (!blockedAll(e.x, ny)) e.y = ny;
       e.ft++; if (e.ft % 9 === 0) e.frame = (e.frame + 1) % 4;
     }
-    if (d < 30 && --e.cool <= 0) { e.cool = 70; me.hp -= e.kind === 'skeleton' ? 12 : 8; shake = 6; if (me.hp <= 0 && me.alive) { me.alive = false; say('SLAIN...', 2500); setTimeout(() => { me.alive = true; me.hp = me.maxhp; const p = findOpen(); me.x = p.x; me.y = p.y; }, 2200); } }
+    if (d < 30 && --e.cool <= 0) { e.cool = 55; me.hp -= e.kind === 'pumpkin' ? 10 : e.kind === 'doc' ? 12 : 8; shake = 6; burst(me.x, me.y, '#a33', 5); if (me.hp <= 0 && me.alive) { me.alive = false; say('SLAIN...', 2500); setTimeout(() => { me.alive = true; me.hp = me.maxhp; const p = findOpen(); me.x = p.x; me.y = p.y; }, 2200); } }
   }
   enemies = enemies.filter(e => {
     if (e.hp <= 0) { burst(e.x, e.y, '#caa', 12); grantXp(e.kind === 'skeleton' ? 40 : e.kind === 'ghost' ? 25 : 20); sfx(120, 0.2, 'sawtooth', 0.1); return false; }
@@ -413,11 +416,16 @@ function update() {
 // ---------- render ----------
 function drawPlayer(p, isMe) {
   const px = p.x - camX, py = p.y - camY - (p.z || 0);
+  // remove the lamp-guy chase — monster only wakes at 8s and hunts; no auto-follow human image
   let files;
   if (p.slashT > 0) files = ['hero-attack-2.png', 'hero-attack-3.png', 'hero-attack-4.png'];
   else if (p.z > 0 || p.hopT) files = ['hero-jump-2.png', 'hero-jump-3.png'];
-  else if (p.moving) files = ['hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png'];
-  else files = ['hero-idle-1.png'];
+  else if (p.moving) {
+    if (p.vert === 'front') files = ['player-run-front-1.png', 'player-run-front-2.png', 'player-run-front-3.png', 'player-run-front-4.png'];
+    else if (p.vert === 'back') files = ['player-run-back-1.png', 'player-run-back-2.png', 'player-run-back-3.png', 'player-run-back-4.png'];
+    else files = ['hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png'];
+  }
+  else files = p.vert === 'front' ? ['player-front.png'] : p.vert === 'back' ? ['player-back.png'] : ['hero-idle-1.png'];
   const im = SPR[files[(p.ft || 0) % files.length]] || SPR['hero-idle-1.png'];
   if (im && im.complete && im.naturalWidth) {
     const sc = 50 / im.naturalHeight, w = im.naturalWidth * sc;
@@ -474,7 +482,10 @@ function draw() {
       if (e.kind === 'ghost') ctx.globalAlpha = 0.8;
       ctx.drawImage(im, px - w / 2, py - h, w, h);
       ctx.globalAlpha = 1;
-      if (e.hp < e.maxhp) { ctx.fillStyle = '#200a0a'; ctx.fillRect(px - 14, py - h - 6, 28, 3); ctx.fillStyle = '#d33'; ctx.fillRect(px - 14, py - h - 6, 28 * Math.max(0, e.hp / e.maxhp), 3); }
+      { // always show health bar
+        ctx.fillStyle = '#200a0a'; ctx.fillRect(px - 14, py - h - 8, 28, 4);
+        ctx.fillStyle = '#d33'; ctx.fillRect(px - 14, py - h - 8, 28 * Math.max(0, e.hp / e.maxhp), 4);
+      }
     }
   }
   // monster
