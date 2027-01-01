@@ -6,6 +6,15 @@ const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
 const W = cv.width, H = cv.height;
 const TS = 40;
 
+// ===== ERROR TRAP: zeigt Absturz-Fehler direkt im Spiel an =====
+window.onerror = function (msg, src, line, col) {
+  const el = document.getElementById('errbox') || (() => {
+    const d = document.createElement('div'); d.id = 'errbox';
+    d.style.cssText = 'position:fixed;top:80px;left:50%;transform:translateX(-50%);background:#5a0a0a;color:#ffb0b0;border:2px solid #f88;border-radius:10px;padding:10px 16px;font-family:Consolas,monospace;font-size:13px;z-index:99;max-width:80%;white-space:pre-wrap';
+    document.body.appendChild(d); return d;
+  })();
+  el.textContent = 'ERROR: ' + msg + ' (line ' + line + ':' + col + ')';
+};
 // ---------- sprites ----------
 const SPR = {};
 const FILES = [
