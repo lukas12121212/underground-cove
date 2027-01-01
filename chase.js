@@ -65,7 +65,9 @@ const mkPlayer = () => ({
   face: 1, frame: 0, ft: 0, moving: false, alive: true,
   xp: 0, level: 1, xpNext: 100, sliceCd: 0, pushCd: 0, boltCd: 0,
   slashT: 0, pushT: 0, boltT: 0, skillPts: 0,
-  sk: { power: 0, haste: 0, arcane: 0 } // spent points
+  sk: { power: 0, haste: 0, arcane: 0 }, // spent points
+  combo: 0, comboT: 0, comboStep: 0, // combo chain
+  tree: { whirlwind: 0, riposte: 0, shockwave: 0, storm: 0, vampiric: 0, focus: 0 } // advanced nodes
 });
 let me = mkPlayer(), peer = null, monster = null, game = null, enemies = [], particles = [];
 const keys = {};
@@ -182,10 +184,46 @@ function grantXp(n) {
 }
 function spendSkill(which) {
   if (me.skillPts <= 0) return;
+  // basic tree first: power/haste/arcane up to 3 each, then advanced nodes unlock
+  const advanced = { whirlwind: 'power', riposte: 'power', shockwave: 'haste', storm: 'arcane', vampiric: 'power', focus: 'arcane' };
+  if (advanced[which] && me.sk[advanced[which]] < 2) { say('Requires ' + advanced[which].toUpperCase() + ' II first!', 1800); return; }
+  if (me.tree && me.tree[which] != null) {
+    if (me.tree[which] >= 3) { say('MAXED', 1200); return; }
+    me.tree[which]++;
+  } else {
+    if (me.sk[which] >= 3) { say('MAXED — advanced tree unlocked (TAB)', 2000); return; }
+    me.sk[which]++;
+  }
   me.skillPts--;
-  me.sk[which]++;
-  const names = { power: 'SWORD POWER', haste: 'SWIFTNESS', arcane: 'ARCANE BOLT' };
-  say(names[which] + ' improved!', 1800);
+  const names = { power: 'SWORD POWER', haste: 'SWIFTNESS', arcane: 'ARCANE BOLT', whirlwind: 'WHIRLWIND', riposte: 'RIPOSTE', shockwave: 'SHOCKWAVE', storm: 'STORM CALL', vampiric: 'VAMPIRIC', focus: 'FOCUS' };
+  say(names[which] + ' → ' + (me.tree[which] || me.sk[which]), 1800);
+}
+// skill tree UI (TAB)
+let treeOpen = false;
+function toggleTree() {
+  treeOpen = !treeOpen;
+  const el = document.getElementById('tree');
+  if (!el) return;
+  if (!treeOpen) { el.style.display = 'none'; return; }
+  const B = me.sk, A = me.tree;
+  const node = (name, lvl, max, req, desc) => `<div style="border:1px solid ${lvl>=max?'#8f8':'#456'};border-radius:8px;padding:6px 10px;margin:4px;background:#0b1318">
+    <b style="color:${lvl>0?'#ffd27a':'#89a'}">${name} ${lvl}/${max}</b>
+    <div style="color:#678;font-size:11px">${req ? 'needs ' + req + ' II · ' : ''}${desc}</div></div>`;
+  el.style.display = 'block';
+  el.innerHTML = `<div style="position:fixed;top:60px;right:12px;border:2px solid #567;border-radius:14px;padding:14px;background:rgba(5,10,14,0.94);width:290px;z-index:7">
+    <div style="color:#c9b8a0;font-weight:bold">SKILL TREE — ${me.skillPts} point(s) <span style="color:#678">(TAB to close, K cycles)</span></div>
+    <div style="color:#778;font-size:11px;margin:6px 0">— CORE —</div>
+    ${node('SWORD POWER', B.power, 3, null, '+12 dmg, +6 reach per level')}
+    ${node('SWIFTNESS', B.haste, 3, null, '-2s cooldown, +6% speed')}
+    ${node('ARCANE BOLT', B.arcane, 3, null, '-15s cd, +18 bolt dmg')}
+    <div style="color:#778;font-size:11px;margin:6px 0">— ADVANCED (need core II) —</div>
+    ${node('WHIRLWIND', A.whirlwind||0, 3, 'POWER', 'F+F+F finisher hits ALL around')}
+    ${node('RIPOSTE', A.riposte||0, 3, 'POWER', 'kills in combo give +8 XP/lvl')}
+    ${node('SHOCKWAVE', A.shockwave||0, 3, 'HASTE', 'E push damages & stuns harder')}
+    ${node('STORM CALL', A.storm||0, 3, 'ARCANE', 'Q hits +1/lvl targets')}
+    ${node('VAMPIRIC', A.vampiric||0, 3, 'POWER', 'heal +2/lvl per sword hit')}
+    ${node('FOCUS', A.focus||0, 3, 'ARCANE', 'combo window +0.4s/lvl')}
+  </div>`;
 }
 
 // ---------- combat ----------
@@ -193,7 +231,19 @@ function slice() {
   if (me.sliceCd > 0 || !me.alive) return;
   me.sliceCd = 26 - Math.min(10, me.sk.haste * 2);
   me.slashT = 14;
-  const reach = 46 + me.sk.power * 6, arc = 1.5, baseDmg = 34 + me.sk.power * 12;
+  // ----- COMBO SYSTEM: consecutive hits within 1.2s escalate damage -----
+  // steps: 1 normal → 2 faster+stronger → 3 heavy finisher (2x, knockback)
+  if (me.comboT > 0) me.comboStep = Math.min(2, me.comboStep + 1); else me.comboStep = 0;
+  me.comboT = 72 + me.tree.focus * 24; // combo window, FOCUS extends it
+  const comboMul = [1, 1.35, 2.1][me.comboStep];
+  const finisher = me.comboStep === 2;
+  // TREE: whirlwind — the finisher hits ALL enemies around you, not just a 1.5-arc
+  const arc = me.tree.whirlwind && finisher ? Math.PI : 1.5;
+  if (finisher && me.tree.whirlwind) { // full circle swing visual
+    me.slashT = 18; me.whirlwindFx = true;
+  }
+  if (finisher) { shake = Math.min(shake + 4, 12); sfx(90, 0.2, 'sawtooth', 0.18); }
+  const reach = (46 + me.sk.power * 6) * (finisher ? 1.25 : 1), baseDmg = (34 + me.sk.power * 12) * comboMul;
   let hitAny = false;
   const targets = [...enemies, ...(monster.visible ? [{ x: monster.x, y: monster.y, isBoss: true, hp: 99999 }] : [])];
   for (const e of targets) {
@@ -203,9 +253,19 @@ function slice() {
     if (d < reach && Math.abs(rel) < arc) {
       hitAny = true;
       if (e.isBoss) { say('The ' + LEVELS[game.level].monster + ' shrugs off steel!', 1400); }
-      else { e.hp -= baseDmg; burst(e.x, e.y, '#ffcc66', 8); e.stun = 20; }
+      else {
+        e.hp -= baseDmg; e.stun = 20 + (finisher ? 25 : 0);
+        burst(e.x, e.y, finisher ? '#ffd27a' : '#ffcc66', finisher ? 14 : 8);
+        // knockback on finisher
+        if (finisher) { const ka = ang; for (let s = 0; s < 5; s++) { const nx = e.x + Math.cos(ka) * 12, ny = e.y + Math.sin(ka) * 12; if (!blockedAll(nx, ny)) { e.x = nx; e.y = ny; } else break; } }
+        // TREE: vampiric — heal on hit
+        if (me.tree.vampiric && me.hp < me.maxhp) me.hp = Math.min(me.maxhp, me.hp + me.tree.vampiric * 2);
+        // TREE: riposte — hit enemies also give extra xp on combo finisher kill
+        if (e.hp <= 0 && me.tree.riposte) grantXp(me.tree.riposte * 8);
+      }
     }
   }
+  if (!hitAny) me.comboStep = 0; // miss breaks the chain
   sfx(hitAny ? 220 : 700, hitAny ? 0.12 : 0.06, hitAny ? 'sawtooth' : 'square', 0.12);
 }
 let slashDir = 0;
@@ -220,8 +280,8 @@ function push() {
         const nx = e.x + Math.cos(ang) * 14, ny = e.y + Math.sin(ang) * 14;
         if (!blockedAll(nx, ny)) { e.x = nx; e.y = ny; } else break;
       }
-      e.hp -= 10; e.stun = 40;
-      burst(e.x, e.y, '#8ac', 6);
+      e.hp -= 10 + me.tree.shockwave * 15; e.stun = 40 + me.tree.shockwave * 20;
+      burst(e.x, e.y, me.tree.shockwave ? '#c8f' : '#8ac', 6 + me.tree.shockwave * 4);
     }
   }
   sfx(140, 0.18, 'sawtooth', 0.14);
@@ -229,10 +289,11 @@ function push() {
 function bolt() {
   if (me.boltCd > 0 || !me.alive) return;
   me.boltCd = Math.max(50, 150 - me.sk.arcane * 15);
-  // lightning strikes the nearest 3 enemies in range
+  // lightning strikes the nearest N enemies in range (storm call adds targets)
+  const maxTargets = 3 + me.tree.storm;
   const inRange = enemies
     .map(e => ({ e, d: Math.hypot(e.x - me.x, e.y - me.y) }))
-    .filter(o => o.d < 260).sort((a, b) => a.d - b.d).slice(0, 3);
+    .filter(o => o.d < 260).sort((a, b) => a.d - b.d).slice(0, maxTargets);
   for (const { e } of inRange) {
     e.hp -= 45 + me.sk.arcane * 18;
     burst(e.x, e.y, '#aee8ff', 14);
@@ -266,7 +327,8 @@ function onKeyDown(e) {
   if ((e.code === 'KeyF' || e.key === 'f') && !e.repeat) slice();
   if ((e.code === 'KeyE' || e.key === 'e') && !e.repeat) push();
   if ((e.code === 'KeyQ' || e.key === 'q') && !e.repeat) bolt();
-  if ((e.code === 'KeyK' || e.key === 'k') && !e.repeat) { spendSkill(['power', 'haste', 'arcane'][me.skillMenu || 0]); me.skillMenu = ((me.skillMenu || 0) + 1) % 3; }
+  if ((e.code === 'KeyK' || e.key === 'k') && !e.repeat) { spendSkill(['power', 'haste', 'arcane', 'whirlwind', 'riposte', 'shockwave', 'storm', 'vampiric', 'focus'][me.skillMenu || 0]); me.skillMenu = ((me.skillMenu || 0) + 1) % 9; }
+  if (e.code === 'Tab' || e.key === 'Tab') { e.preventDefault(); toggleTree(); }
 }
 function onKeyUp(e) {
   const k = e.code || e.key;
@@ -303,7 +365,10 @@ function update() {
   if (!monster.visible && game.t > 8 * 60) { monster.visible = true; say('IT IS AWAKE.', 2000); sfx(60, 0.8, 'sawtooth', 0.22); shake = 10; }
 
   // timers
-  for (const k of ['sliceCd', 'pushCd', 'boltCd', 'slashT', 'pushT']) if (me[k] > 0) me[k]--;
+  for (const k of ['sliceCd', 'pushCd', 'boltCd', 'slashT', 'pushT', 'comboT']) if (me[k] > 0) me[k]--;
+  if (me.comboT <= 0) me.comboStep = 0;
+  // TREE: shockwave — push also damages & stuns harder
+  // (applied inside push below)
 
   // movement: arrows (WASD also works as bonus)
   if (me.alive) {
@@ -523,7 +588,7 @@ function draw() {
   const xpPct = (me.xp / me.xpNext * 100).toFixed(1);
   HUD.innerHTML = `<b>${LEVELS[game.level].name}</b> · HP <b>${me.alive ? me.hp | 0 : '☠'}</b> · LVL <b>${me.level}</b>${me.skillPts ? ` · <b style="color:#8f8">${me.skillPts} SKILL PTS (K)</b>` : ''}
  <div style="width:280px;height:8px;background:#1a1f24;border:1px solid #345;border-radius:4px;margin-top:4px"><div style="width:${xpPct}%;height:100%;background:#66aaff;border-radius:4px"></div></div>
- <div style="font-size:11px;color:#89a;margin-top:2px">↑↓←→ move · SPACE jump · F sword · E shield-push · Q lightning · SHIFT sprint${me.skillMenu != null && me.skillPts ? ' · K spends: ' + ['SWORD', 'HASTE', 'ARCANE'][me.skillMenu] : ''}</div>`;
+ <div style="font-size:11px;color:#89a;margin-top:2px">↑↓←→ move · SPACE jump · F sword · E shield-push · Q lightning · SHIFT sprint · TAB skill tree${me.skillPts ? ' · K spends: ' + ['SWORD', 'HASTE', 'ARCANE', 'WHIRLWIND', 'RIPOSTE', 'SHOCKWAVE', 'STORM', 'VAMPIRIC', 'FOCUS'][me.skillMenu || 0] : ''}${me.comboT > 0 ? ` · <b style="color:#ffd27a">COMBO x${me.comboStep + 1}${me.comboStep === 2 ? ' FINISHER!' : ''}</b>` : ''}</div>`;
   if (shake > 4) { ctx.fillStyle = 'rgba(120,0,0,0.12)'; ctx.fillRect(0, 0, W, H); }
 }
 function loop() { update(); draw(); requestAnimationFrame(loop); }
