@@ -14,18 +14,21 @@ const PAL = {
 const SPR = {};
 function img(name){ const i = new Image(); i.src = 'assets/' + name; SPR[name] = i; return i; }
 const sheets = {
-  idleSide:  ['player-idle-1.png','player-idle-2.png','player.png'],
-  runSide:   ['player-run-side-1.png','player-run-side-2.png','player-run-side-3.png','player-run-side-4.png'],
-  runFront:  ['player-run-front-1.png','player-run-front-2.png','player-run-front-3.png','player-run-front-4.png'],
-  runBack:   ['player-run-back-1.png','player-run-back-2.png','player-run-back-3.png','player-run-back-4.png'],
-  punch:     ['player-punch-1.png','player-punch-2.png'],
-  front:     ['player-front.png'], back: ['player-back.png'],
-  cult1:     ['enemy-1.png'], cult2: ['enemy2-1.png','enemy2-2.png'],
-  ally:      ['ally-front.png']
+  idleSide:  ['hero-idle-1.png','hero-idle-2.png','hero-idle-3.png','hero-idle-4.png'],
+  runSide:   ['hero-run-1.png','hero-run-2.png','hero-run-3.png','hero-run-4.png','hero-run-5.png','hero-run-6.png'],
+  jump:      ['hero-jump-1.png','hero-jump-2.png','hero-jump-3.png','hero-jump-4.png'],
+  punch:     ['hero-attack-1.png','hero-attack-2.png','hero-attack-3.png','hero-attack-4.png','hero-attack-5.png'],
+  hurt:      ['hero-hurt.png'],
+  // enemy types (horror theme)
+  skeleton:     ['skeleton-1.png','skeleton-2.png','skeleton-3.png','skeleton-4.png','skeleton-5.png','skeleton-6.png','skeleton-7.png','skeleton-8.png'],
+  skeletonClothed: ['skeleton-clothed-1.png','skeleton-clothed-2.png','skeleton-clothed-3.png','skeleton-clothed-4.png','skeleton-clothed-5.png','skeleton-clothed-6.png','skeleton-clothed-7.png','skeleton-clothed-8.png'],
+  ghost:     ['ghost-1.png','ghost-2.png','ghost-3.png','ghost-4.png'],
+  hellGato:  ['hell-gato-1.png','hell-gato-2.png','hell-gato-3.png','hell-gato-4.png'],
+  demon:     ['big_demon_idle_anim_f0.png','big_demon_idle_anim_f1.png','big_demon_idle_anim_f2.png','big_demon_idle_anim_f3.png'],
+  zombie:    ['big_zombie_run_anim_f0.png','big_zombie_run_anim_f1.png','big_zombie_run_anim_f2.png','big_zombie_run_anim_f3.png'],
+  death:     ['enemy-death-1.png','enemy-death-2.png','enemy-death-3.png','enemy-death-4.png','enemy-death-5.png']
 };
-sheets.idleSide.forEach(img); sheets.runSide.forEach(img); sheets.runFront.forEach(img);
-sheets.runBack.forEach(img); sheets.punch.forEach(img);
-img('player-front.png'); img('player-back.png'); img('enemy-front.png'); img('enemy2-1.png'); img('enemy2-2.png'); img('ally-front.png');
+for (const k in sheets) sheets[k].forEach(img);
 
 // ---------- cave map ----------
 const MW = 60, MH = 44;
@@ -119,9 +122,16 @@ function startMission(i){
 function spawnEnemy(){
   let x,y; do { x=(1+Math.random()*(MW-2))*TS; y=(1+Math.random()*(MH-2))*TS; }
   while (solid(x,y) || Math.hypot(x-player.x,y-player.y) < 300);
-  enemies.push({x,y,a:0,hp:40,speed:1.1+Math.random()*0.5,cool:0,
-                kind: Math.random()<0.5?'enemy-front.png':'enemy2-1.png',
-                frame:0, ft:0});
+  // weighted horror enemy mix: skeleton common, ghost/hell-gato mid, demon/zombie rare+tanky
+  const r = Math.random();
+  let kind, hp, speed;
+  if (r < 0.34){ kind='skeleton'; hp=35; speed=1.2; }
+  else if (r < 0.55){ kind='skeletonClothed'; hp=40; speed=1.0; }
+  else if (r < 0.75){ kind='ghost'; hp=25; speed=1.6; }        // fast, fragile
+  else if (r < 0.90){ kind='hellGato'; hp=45; speed=1.4; }
+  else if (r < 0.96){ kind='zombie'; hp=90; speed=0.7; }        // tank, slow
+  else { kind='demon'; hp=140; speed=0.55; }                    // mini-boss
+  enemies.push({x,y,a:0,hp,maxhp:hp,speed: speed*(1+mission*0.15),cool:0, kind, frame:0, ft:0});
 }
 
 // ---------- audio ----------
@@ -220,8 +230,11 @@ function update(){
       if (!solid(e.x,ny)) e.y = ny;
       e.ft = (e.ft||0)+1; if (e.ft%10===0) e.frame=((e.frame||0)+1)%4;
     }
-    if (d < 300 && --e.cool<=0){
-      e.cool = 60+Math.random()*60;
+    if (e.kind==='ghost' && d < 26){ // ghost melee: grabs you
+      if (--e.cool<=0){ e.cool=90; player.hp-=10; shake=Math.min(shake+5,12); burst(player.x,player.y,PAL.blood,8); sfx(160,0.15,'sawtooth',0.12); }
+    }
+    else if (d < 300 && --e.cool<=0){
+      e.cool = (e.kind==='demon'? 30 : 60) + Math.random()*60;
       bullets.push({x:e.x,y:e.y,vx:Math.cos(e.a)*7,vy:Math.sin(e.a)*7,life:60});
       sfx(300,0.07,'square',0.05);
     }
@@ -286,7 +299,7 @@ function drawSprite(frames, x, y, h, flip){
 function pickFrames(){
   const p = player;
   if (p.punchT>0) return sheets.punch;
-  if (p.z>0) return sheets.runSide; // jump pose
+  if (p.z>0) return sheets.jump; // real jump animation now
   if (p.moving){
     if (p.facing==='side') return sheets.runSide;
     if (p.facing==='front') return sheets.runFront;
@@ -326,14 +339,22 @@ function draw(){
   for (const p of particles){ ctx.globalAlpha=Math.min(1,p.life/20);
     ctx.fillStyle=p.c; ctx.fillRect(p.x-camX-1.5,p.y-camY-1.5,3,3); }
   ctx.globalAlpha=1;
-  // enemies (cult members, walking anim)
+  // enemies (horror mix, animated)
   for (const e of enemies){
     const px=e.x-camX, py=e.y-camY;
-    const frames = e.kind==='enemy2-1.png' ? ['enemy2-1.png','enemy2-2.png'] : ['enemy-front.png'];
+    const frames = sheets[e.kind] || sheets.skeleton;
     const im = SPR[frames[(e.frame||0) % frames.length]];
-    if (im.complete && im.naturalWidth){
-      const sc = 52/im.naturalHeight, w = im.naturalWidth*sc;
-      ctx.drawImage(im, px-w/2, py-52, w, 52);
+    if (im && im.complete && im.naturalWidth){
+      const big = (e.kind==='demon'||e.kind==='zombie');
+      const h = big ? 78 : 52, sc = h/im.naturalHeight, w = im.naturalWidth*sc;
+      if (e.kind==='ghost') ctx.globalAlpha = 0.75;
+      ctx.drawImage(im, px-w/2, py-h, w, h);
+      ctx.globalAlpha = 1;
+      // hp bar for tanks
+      if (big || e.hp < e.maxhp){
+        ctx.fillStyle='#200a0a'; ctx.fillRect(px-14, py-h-6, 28, 4);
+        ctx.fillStyle='#d33'; ctx.fillRect(px-14, py-h-6, 28*Math.max(0,e.hp/e.maxhp), 4);
+      }
     }
   }
   // player
