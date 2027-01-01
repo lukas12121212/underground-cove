@@ -498,4 +498,6 @@ function draw() {
   if (shake > 4) { ctx.fillStyle = 'rgba(120,0,0,0.12)'; ctx.fillRect(0, 0, W, H); }
 }
 function loop() { update(); draw(); requestAnimationFrame(loop); }
+// START: solo immediately — no menu click needed (menu page can still call startSolo/joinRoom)
+if (!game) startSolo();
 loop();
