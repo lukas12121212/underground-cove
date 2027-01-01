@@ -305,7 +305,7 @@ function slice() {
     }
   }
   if (!hitAny) me.comboStep = 0; // miss breaks the chain
-  sfx(hitAny ? 220 : 700, hitAny ? 0.12 : 0.06, hitAny ? 'sawtooth' : 'square', 0.12);
+  } catch (err) { say('SLICE BUG: ' + err.message); console.error(err); }
 }
 // (slashDir already declared above — single source of truth)
 function push() {
