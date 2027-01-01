@@ -285,11 +285,11 @@ function update() {
   // timers
   for (const k of ['sliceCd', 'pushCd', 'boltCd', 'slashT', 'pushT']) if (me[k] > 0) me[k]--;
 
-  // movement: arrows ONLY
+  // movement: arrows (WASD also works as bonus)
   if (me.alive) {
     let dx = 0, dy = 0;
-    if (keys.ArrowUp) dy -= 1; if (keys.ArrowDown) dy += 1;
-    if (keys.ArrowLeft) dx -= 1; if (keys.ArrowRight) dx += 1;
+    if (keys.ArrowUp || keys.KeyW) dy -= 1; if (keys.ArrowDown || keys.KeyS) dy += 1;
+    if (keys.ArrowLeft || keys.KeyA) dx -= 1; if (keys.ArrowRight || keys.KeyD) dx += 1;
     me.moving = !!(dx || dy);
     const sprint = keys.ShiftLeft && me.stam > 0 && me.moving;
     if (sprint) me.stam = Math.max(0, me.stam - 0.8); else me.stam = Math.min(100, me.stam + 0.3);
