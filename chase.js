@@ -20,6 +20,7 @@ const FILES = [
   'wizzard_m_idle_anim_f0.png', 'wizzard_m_idle_anim_f1.png', 'wizzard_m_idle_anim_f2.png', 'wizzard_m_idle_anim_f3.png', 'wizzard_m_run_anim_f0.png', 'wizzard_m_run_anim_f1.png', 'wizzard_m_run_anim_f2.png', 'wizzard_m_run_anim_f3.png',
   'pumpkin_dude.png', 'doc.png'
 ];
+// NOTE: pumpkin_dude & ghost removed from gameplay per user — sprites stay on disk only.
 FILES.forEach(n => { const i = new Image(); i.src = 'assets/' + n; SPR[n] = i; });
 
 // ---------- seeded rng ----------
@@ -167,9 +168,8 @@ function spawnMinion(level) {
   const p = findOpen();
   const r = Math.random();
   let kind, hp, speed;
-  if (r < 0.35) { kind = 'pumpkin'; hp = 30; speed = 1.1; }
-  else if (r < 0.65) { kind = 'doc'; hp = 40; speed = 1.0; }
-  else if (r < 0.88) { kind = 'goblin'; hp = 35; speed = 1.5; }
+  if (r < 0.4) { kind = 'doc'; hp = 40; speed = 1.0; }
+  else if (r < 0.75) { kind = 'goblin'; hp = 35; speed = 1.5; }
   else { kind = 'wizzard'; hp = 28; speed = 0.9; }
   enemies.push({ x: p.x, y: p.y, hp, maxhp: hp, speed: speed * (1 + level * 0.12), kind, frame: 0, ft: 0, cool: 0 });
 }
@@ -411,10 +411,10 @@ function update() {
       if (!blockedAll(e.x, ny)) e.y = ny;
       e.ft++; if (e.ft % 9 === 0) e.frame = (e.frame + 1) % 4;
     }
-    if (d < 30 && --e.cool <= 0) { e.cool = 55; me.hp -= e.kind === 'pumpkin' ? 10 : e.kind === 'doc' ? 12 : 8; shake = 6; burst(me.x, me.y, '#a33', 5); if (me.hp <= 0 && me.alive) { me.alive = false; say('SLAIN...', 2500); setTimeout(() => { me.alive = true; me.hp = me.maxhp; const p = findOpen(); me.x = p.x; me.y = p.y; }, 2200); } }
+    if (d < 30 && --e.cool <= 0) { e.cool = 55; me.hp -= e.kind === 'doc' ? 12 : e.kind === 'goblin' ? 10 : 14; shake = 6; burst(me.x, me.y, '#a33', 5); if (me.hp <= 0 && me.alive) { me.alive = false; say('SLAIN...', 2500); setTimeout(() => { me.alive = true; me.hp = me.maxhp; const p = findOpen(); me.x = p.x; me.y = p.y; }, 2200); } }
   }
   enemies = enemies.filter(e => {
-    if (e.hp <= 0) { burst(e.x, e.y, '#caa', 12); grantXp(e.kind === 'skeleton' ? 40 : e.kind === 'ghost' ? 25 : 20); sfx(120, 0.2, 'sawtooth', 0.1); return false; }
+    if (e.hp <= 0) { burst(e.x, e.y, '#caa', 12); grantXp(e.kind === 'wizzard' ? 30 : 20); sfx(120, 0.2, 'sawtooth', 0.1); return false; }
     return true;
   });
 
@@ -545,8 +545,7 @@ function draw() {
     const px = e.x - camX, py = e.y - camY;
     // sprite per enemy kind — all real sprite sheets, no ghosts
     let file;
-    if (e.kind === 'pumpkin') file = 'pumpkin_dude.png';
-    else if (e.kind === 'doc') file = 'doc.png';
+    if (e.kind === 'doc') file = 'doc.png';
     else if (e.kind === 'goblin') file = ['goblin_run_anim_f0.png', 'goblin_run_anim_f1.png', 'goblin_run_anim_f2.png', 'goblin_run_anim_f3.png'][e.frame % 4];
     else if (e.kind === 'wizzard') file = ['wizzard_m_run_anim_f0.png', 'wizzard_m_run_anim_f1.png', 'wizzard_m_run_anim_f2.png', 'wizzard_m_run_anim_f3.png'][e.frame % 4];
     else file = ['skeleton-1.png', 'skeleton-4.png'][e.frame % 2];
