@@ -258,6 +258,7 @@ function toggleTree() {
 }
 
 // ---------- combat ----------
+let slashDir = 0; // declared BEFORE any function uses it (TDZ crash fix!)
 function slice() {
   if (me.sliceCd > 0 || !me.alive) return;
   me.sliceCd = 26 - Math.min(10, me.sk.haste * 2);
