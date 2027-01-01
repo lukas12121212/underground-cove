@@ -258,7 +258,7 @@ function toggleTree() {
 }
 
 // ---------- combat ----------
-let slashDir = 0; // declared BEFORE any function uses it (TDZ crash fix!)
+let slashDir = 0; // facing direction for sword attacks (single declaration)
 function slice() {
   if (me.sliceCd > 0 || !me.alive) return;
   me.sliceCd = 26 - Math.min(10, me.sk.haste * 2);
@@ -298,7 +298,7 @@ function slice() {
   if (!hitAny) me.comboStep = 0; // miss breaks the chain
   sfx(hitAny ? 220 : 700, hitAny ? 0.12 : 0.06, hitAny ? 'sawtooth' : 'square', 0.12);
 }
-let slashDir = 0;
+// (slashDir already declared above — single source of truth)
 function push() {
   if (me.pushCd > 0 || !me.alive) return;
   me.pushCd = 90; me.pushT = 16;
