@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Underground Cove — CHASE MODE</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏃</text></svg>">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { height:100%; background:#030507; overflow:hidden; font-family:'Consolas','Courier New',monospace; }
+  #wrap { display:flex; height:100vh; align-items:center; justify-content:center; }
+  canvas { image-rendering:pixelated; display:block; }
+  #hud { position:fixed; top:12px; left:12px; color:#c9b8a0; font-size:13px; text-shadow:0 0 6px #000; pointer-events:none; }
+  #hud b { color:#ff6b6b; }
+  #msg { position:fixed; bottom:14vh; width:100%; text-align:center; color:#ff6b6b; font-size:18px;
+         text-shadow:0 0 12px #000; pointer-events:none; transition:opacity .4s; }
+  #vig { position:fixed; inset:0; pointer-events:none;
+         box-shadow: inset 0 0 30vmin 10vmin rgba(0,0,0,.9); }
+  a { color:#c9b8a0; }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="cv" width="960" height="540"></canvas></div>
+<div id="hud"></div><div id="msg"></div><div id="vig"></div>
+<script src="chase.js"></script>
+</body>
+</html>

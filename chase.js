@@ -15,8 +15,9 @@ const FILES = [
   'player-run-front-1.png', 'player-run-front-2.png', 'player-run-front-3.png', 'player-run-front-4.png',
   'player-run-back-1.png', 'player-run-back-2.png', 'player-run-back-3.png', 'player-run-back-4.png',
   'player-idle-1.png', 'player-front.png', 'player-back.png',
-  'skeleton-1.png', 'skeleton-4.png', 'ghost-1.png', 'ghost-2.png', 'ghost-3.png', 'ghost-4.png',
-  'big_demon_run_anim_f0.png', 'big_demon_run_anim_f1.png', 'big_demon_run_anim_f2.png', 'big_demon_run_anim_f3.png',
+  'skeleton-1.png', 'skeleton-4.png',
+  'goblin_idle_anim_f0.png', 'goblin_run_anim_f0.png', 'goblin_run_anim_f1.png', 'goblin_run_anim_f2.png', 'goblin_run_anim_f3.png',
+  'wizzard_m_idle_anim_f0.png', 'wizzard_m_idle_anim_f1.png', 'wizzard_m_idle_anim_f2.png', 'wizzard_m_idle_anim_f3.png', 'wizzard_m_run_anim_f0.png', 'wizzard_m_run_anim_f1.png', 'wizzard_m_run_anim_f2.png', 'wizzard_m_run_anim_f3.png',
   'pumpkin_dude.png', 'doc.png'
 ];
 FILES.forEach(n => { const i = new Image(); i.src = 'assets/' + n; SPR[n] = i; });
@@ -76,8 +77,8 @@ const MSG = document.getElementById('msg'), HUD = document.getElementById('hud')
 function say(t, ms = 2600) { MSG.textContent = t; MSG.style.opacity = 1; msgT = ms / 16.7; }
 
 const LEVELS = [
-  { name: 'HALL 1 — THE GREAT HALL', monster: 'ghost', speed: 1.5, rage: 0.0008, minions: 6 },
-  { name: 'HALL 2 — THE BANQUET', monster: 'skeleton', speed: 1.75, rage: 0.001, minions: 9 },
+  { name: 'HALL 1 — THE GREAT HALL', monster: 'skeleton', speed: 1.5, rage: 0.0008, minions: 6 },
+  { name: 'HALL 2 — THE BANQUET', monster: 'wizzard', speed: 1.75, rage: 0.001, minions: 9 },
   { name: 'HALL 3 — THE DEMON FEAST', monster: 'demon', speed: 2.0, rage: 0.0013, minions: 12 }
 ];
 
@@ -166,9 +167,10 @@ function spawnMinion(level) {
   const p = findOpen();
   const r = Math.random();
   let kind, hp, speed;
-  if (r < 0.4) { kind = 'pumpkin'; hp = 30; speed = 1.1; }
-  else if (r < 0.7) { kind = 'doc'; hp = 40; speed = 1.0; }
-  else { kind = 'ghost'; hp = 25; speed = 1.7; }
+  if (r < 0.35) { kind = 'pumpkin'; hp = 30; speed = 1.1; }
+  else if (r < 0.65) { kind = 'doc'; hp = 40; speed = 1.0; }
+  else if (r < 0.88) { kind = 'goblin'; hp = 35; speed = 1.5; }
+  else { kind = 'wizzard'; hp = 28; speed = 0.9; }
   enemies.push({ x: p.x, y: p.y, hp, maxhp: hp, speed: speed * (1 + level * 0.12), kind, frame: 0, ft: 0, cool: 0 });
 }
 
@@ -541,10 +543,16 @@ function draw() {
   // enemies
   for (const e of enemies) {
     const px = e.x - camX, py = e.y - camY;
-    const im = SPR[e.kind === 'pumpkin' ? 'pumpkin_dude.png' : e.kind === 'doc' ? 'doc.png' : e.kind === 'ghost' ? ['ghost-1.png', 'ghost-2.png', 'ghost-3.png', 'ghost-4.png'][e.frame % 4] : ['skeleton-1.png', 'skeleton-4.png'][e.frame % 2]];
+    // sprite per enemy kind — all real sprite sheets, no ghosts
+    let file;
+    if (e.kind === 'pumpkin') file = 'pumpkin_dude.png';
+    else if (e.kind === 'doc') file = 'doc.png';
+    else if (e.kind === 'goblin') file = ['goblin_run_anim_f0.png', 'goblin_run_anim_f1.png', 'goblin_run_anim_f2.png', 'goblin_run_anim_f3.png'][e.frame % 4];
+    else if (e.kind === 'wizzard') file = ['wizzard_m_run_anim_f0.png', 'wizzard_m_run_anim_f1.png', 'wizzard_m_run_anim_f2.png', 'wizzard_m_run_anim_f3.png'][e.frame % 4];
+    else file = ['skeleton-1.png', 'skeleton-4.png'][e.frame % 2];
+    const im = SPR[file];
     if (im && im.complete && im.naturalWidth) {
-      const h = e.kind === 'skeleton' ? 52 : 46, sc = h / im.naturalHeight, w = im.naturalWidth * sc;
-      if (e.kind === 'ghost') ctx.globalAlpha = 0.8;
+      const h = e.kind === 'wizzard' ? 50 : 46, sc = h / im.naturalHeight, w = im.naturalWidth * sc;
       ctx.drawImage(im, px - w / 2, py - h, w, h);
       ctx.globalAlpha = 1;
       { // always show health bar
@@ -557,15 +565,14 @@ function draw() {
   if (monster && monster.visible) {
     const px = monster.x - camX, py = monster.y - camY;
     const base = LEVELS[game.level].monster;
-    const files = base === 'ghost' ? ['ghost-1.png', 'ghost-2.png', 'ghost-3.png', 'ghost-4.png']
-      : base === 'skeleton' ? ['skeleton-1.png', 'skeleton-4.png']
+    const files = base === 'skeleton' ? ['skeleton-1.png', 'skeleton-4.png']
+      : base === 'wizzard' ? ['wizzard_m_run_anim_f0.png', 'wizzard_m_run_anim_f1.png', 'wizzard_m_run_anim_f2.png', 'wizzard_m_run_anim_f3.png']
         : ['big_demon_run_anim_f0.png', 'big_demon_run_anim_f1.png', 'big_demon_run_anim_f2.png', 'big_demon_run_anim_f3.png'];
     const im = SPR[files[monster.frame % files.length]];
     if (im && im.complete && im.naturalWidth) {
-      const h = base === 'ghost' ? 70 : base === 'skeleton' ? 84 : 100;
+      const h = base === 'skeleton' ? 84 : base === 'wizzard' ? 80 : 100;
       const sc = h / im.naturalHeight, w = im.naturalWidth * sc;
-      if (base === 'ghost') ctx.globalAlpha = 0.85;
-      ctx.drawImage(im, px - w / 2, py - h, w, h); ctx.globalAlpha = 1;
+      ctx.drawImage(im, px - w / 2, py - h, w, h);
     }
     if (game.danger > 0.6) {
       const g = ctx.createRadialGradient(px, py - 10, 2, px, py - 10, 60);
