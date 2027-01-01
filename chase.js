@@ -113,7 +113,7 @@ function netSend(o) { if (net.on && net.ws && net.ws.readyState === 1) net.ws.se
 let uiMode = 'menu';
 function renderLobby(m) {
   const el = document.getElementById('lobby');
-  el.style.display = 'block';
+  if (!el) return;
   el.innerHTML = `<div style="border:2px solid #7fd8c9;border-radius:14px;padding:14px 18px;max-width:420px;margin:0 auto;background:rgba(10,20,25,0.92)">
     <div style="color:#7fd8c9;font-weight:bold">ROOM <b style="font-size:20px;letter-spacing:3px">${m.room}</b></div>
     <div style="color:#9ab;margin-top:6px">${m.host ? 'You host. Share the code!' : 'Joined ' + m.room}</div>
@@ -134,8 +134,8 @@ function joinRoom(code) {
 function startSolo() { if (!net.on) net.host = true; beginRun(0, null); }
 function beginRun(level, seed, youAre) {
   uiMode = 'play';
-  document.getElementById('menu').style.display = 'none';
-  document.getElementById('lobby').style.display = 'none';
+  const menuEl = document.getElementById('menu'); if (menuEl) menuEl.style.display = 'none';
+  const lobbyEl = document.getElementById('lobby'); if (lobbyEl) lobbyEl.style.display = 'none';
   game = { level, t: 0, danger: 0 };
   startLevel(level, seed);
 }
