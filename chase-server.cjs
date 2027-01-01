@@ -1,0 +1,103 @@
+// chase-server.cjs — tiny WebSocket relay for Underground Cove CHASE coop.
+// No dependencies. Relay only: clients send their state, we fan it out.
+// Run: node chase-server.cjs  (PORT env, default 8090)
+const http = require('http');
+const crypto = require('crypto');
+const PORT = process.env.PORT || 8090;
+
+let nextId = 1;
+const clients = new Map(); // id -> {id, ws, room, x, y, z, hp, alive, frame, face, moving}
+
+const server = http.createServer((req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  if (req.url === '/health') {
+    const rooms = {};
+    for (const c of clients.values()) rooms[c.room] = (rooms[c.room] || 0) + 1;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, players: clients.size, rooms }));
+  }
+  res.writeHead(200, { 'Content-Type': 'text/plain' });
+  res.end('Underground Cove chase coop server');
+});
+
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+server.on('upgrade', (req, socket) => {
+  const key = req.headers['sec-websocket-key'];
+  if (!key) { socket.destroy(); return; }
+  const accept = crypto.createHash('sha1').update(key + WS_GUID).digest('base64');
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+  socket.setNoDelay(true);
+  const c = { id: nextId++, ws: socket, room: 'cove', x: 0, y: 0, z: 0, hp: 100, alive: true, frame: 0, face: 1, moving: false, level: 0, buf: Buffer.alloc(0) };
+  clients.set(c.id, c);
+  send(c.ws, { t: 'welcome', id: c.id });
+
+  socket.on('data', chunk => {
+    c.buf = Buffer.concat([c.buf, chunk]);
+    let frame;
+    while ((frame = readFrame(c.buf))) {
+      if (frame.op === 0x8) { socket.destroy(); return; }
+      if (frame.op === 0x9) sendFrame(socket, 0xA, frame.payload);
+      if (frame.op === 0x1) {
+        try { handle(c, JSON.parse(frame.payload.toString())); } catch (e) {}
+      }
+      c.buf = c.buf.slice(frame.total);
+    }
+  });
+  socket.on('close', () => { clients.delete(c.id); broadcastRoom(c.room, { t: 'leave', id: c.id }); });
+});
+
+function handle(c, m) {
+  switch (m.t) {
+    case 'state':
+      Object.assign(c, { x: +m.x || c.x, y: +m.y || c.y, z: +m.z || 0, hp: +m.hp, alive: !!m.alive, frame: +m.frame || 0, face: m.face || 1, moving: !!m.moving, level: +m.level || 0 });
+      // relay to roommates (not sender)
+      for (const o of clients.values())
+        if (o !== c && o.room === c.room) send(o.ws, { t: 'peer', id: c.id, x: c.x, y: c.y, z: c.z, hp: c.hp, alive: c.alive, frame: c.frame, face: c.face, moving: c.moving, level: c.level });
+      break;
+    case 'monster':   // host broadcasts monster state
+      for (const o of clients.values())
+        if (o !== c && o.room === c.room) send(o.ws, { t: 'monster', x: m.x, y: m.y, visible: m.visible, frame: m.frame, rage: m.rage, targetId: m.targetId });
+      break;
+    case 'level':     // someone cleared the hall — everyone follows
+      for (const o of clients.values())
+        if (o !== c && o.room === c.room) send(o.ws, { t: 'level', level: m.level, seed: m.seed });
+      break;
+    case 'room':
+      c.room = (m.room || 'cove').slice(0, 16);
+      broadcastRoom(c.room, { t: 'joined', id: c.id });
+      send(c.ws, { t: 'room', room: c.room, peers: [...clients.values()].filter(o => o.room === c.room && o !== c).map(o => ({ id: o.id, x: o.x, y: o.y, alive: o.alive, level: o.level })) });
+      break;
+  }
+}
+function broadcastRoom(room, obj) {
+  const s = JSON.stringify(obj);
+  for (const c of clients.values()) if (c.room === room) sendFrame(c.ws, 0x1, Buffer.from(s));
+}
+function send(ws, obj) { sendFrame(ws, 0x1, Buffer.from(JSON.stringify(obj))); }
+
+function readFrame(buf) {
+  if (buf.length < 2) return null;
+  const op = buf[0] & 0x0f;
+  const masked = (buf[1] & 0x80) !== 0;
+  let len = buf[1] & 0x7f, off = 2;
+  if (len === 126) { if (buf.length < 4) return null; len = buf.readUInt16BE(2); off = 4; }
+  else if (len === 127) { if (buf.length < 10) return null; return null; }
+  if (buf.length < off + len + (masked ? 4 : 0)) return null;
+  let payload;
+  if (masked) {
+    const mask = buf.slice(off, off + 4);
+    payload = buf.slice(off + 4, off + 4 + len);
+    for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i % 4];
+  } else payload = buf.slice(off, off + len);
+  return { op, payload, total: off + (masked ? 4 : 0) + len };
+}
+function sendFrame(socket, op, payload) {
+  if (socket.destroyed) return;
+  const len = payload.length;
+  let header;
+  if (len < 126) header = Buffer.from([0x80 | op, len]);
+  else { header = Buffer.alloc(4); header[0] = 0x80 | op; header[1] = 126; header.writeUInt16BE(len, 2); }
+  try { socket.write(Buffer.concat([header, payload])); } catch (e) {}
+}
+
+server.listen(PORT, () => console.log('chase coop server on :' + PORT));
