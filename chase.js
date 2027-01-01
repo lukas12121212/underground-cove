@@ -174,7 +174,36 @@ function spawnMinion(level) {
   enemies.push({ x: p.x, y: p.y, hp, maxhp: hp, speed: speed * (1 + level * 0.12), kind, frame: 0, ft: 0, cool: 0 });
 }
 
-// ---------- XP / skills ----------
+// ===== GRAPPLING HOOK (from Battle Royale) — C fires toward cursor/last dir =====
+let hook = null; // {x, y, vx, vy, len, state}
+function fireHook() {
+  if (hook) return;
+  const a = slashDir; // aims where you last moved/faced
+  hook = { x: me.x, y: me.y - 20, vx: Math.cos(a) * 14, vy: Math.sin(a) * 14, state: 'out', max: 260 };
+  sfx(700, 0.08, 'triangle', 0.08);
+}
+function updateHook() {
+  if (!hook) return;
+  if (hook.state === 'out') {
+    hook.x += hook.vx; hook.y += hook.vy;
+    hook.len += 14;
+    const hitWall = tileAt(hook.x, hook.y) === 1 || tileAt(hook.x, hook.y) === 3;
+    if (hook.len > hook.max || hitWall) {
+      if (hitWall) { hook.state = 'pull'; sfx(300, 0.12, 'square', 0.08); } // latched a wall — reel in!
+      else hook.state = 'back';
+    }
+  } else if (hook.state === 'pull') {
+    // yank player toward hook point FAST
+    const dx = hook.x - me.x, dy = hook.y - me.y, d = Math.hypot(dx, dy);
+    if (d < 30) { hook = null; return; }
+    me.x += dx / d * 9; me.y += dy / d * 9; // fast zip, ignores slow tiles but not walls
+    if (!blockedAll(me.x, me.y)) { /* ok */ } else { hook = null; }
+    if (!hook) return;
+  } else if (hook.state === 'back') {
+    hook.len -= 18;
+    if (hook.len <= 0) hook = null;
+  }
+}
 function grantXp(n) {
   me.xp += n;
   while (me.xp >= me.xpNext) {
@@ -232,19 +261,16 @@ function toggleTree() {
 function slice() {
   if (me.sliceCd > 0 || !me.alive) return;
   me.sliceCd = 26 - Math.min(10, me.sk.haste * 2);
-  me.slashT = 14; me.slashT0 = 14;
-  me.finisherStyle = finisher;
   // ----- COMBO SYSTEM: consecutive hits within 1.2s escalate damage -----
   // steps: 1 normal → 2 faster+stronger → 3 heavy finisher (2x, knockback)
   if (me.comboT > 0) me.comboStep = Math.min(2, me.comboStep + 1); else me.comboStep = 0;
   me.comboT = 72 + me.tree.focus * 24; // combo window, FOCUS extends it
   const comboMul = [1, 1.35, 2.1][me.comboStep];
   const finisher = me.comboStep === 2;
+  me.slashT = finisher && me.tree.whirlwind ? 18 : 14; me.slashT0 = me.slashT;
+  me.finisherStyle = finisher;
   // TREE: whirlwind — the finisher hits ALL enemies around you, not just a 1.5-arc
   const arc = me.tree.whirlwind && finisher ? Math.PI : 1.5;
-  if (finisher && me.tree.whirlwind) { // full circle swing visual
-    me.slashT = 18; me.whirlwindFx = true;
-  }
   if (finisher) { shake = Math.min(shake + 4, 12); sfx(90, 0.2, 'sawtooth', 0.18); }
   const reach = (46 + me.sk.power * 6) * (finisher ? 1.25 : 1), baseDmg = (34 + me.sk.power * 12) * comboMul;
   let hitAny = false;
@@ -356,6 +382,7 @@ function onKeyDown(e) {
   if ((e.code === 'KeyE' || e.key === 'e') && !e.repeat) push();
   if ((e.code === 'KeyQ' || e.key === 'q') && !e.repeat) bolt();
   if ((e.code === 'KeyR' || e.key === 'r') && !e.repeat) spinSlash();
+  if ((e.code === 'KeyC' || e.key === 'c') && !e.repeat) fireHook();
   if ((e.code === 'KeyK' || e.key === 'k') && !e.repeat) { spendSkill(['power', 'haste', 'arcane', 'whirlwind', 'riposte', 'shockwave', 'storm', 'vampiric', 'focus'][me.skillMenu || 0]); me.skillMenu = ((me.skillMenu || 0) + 1) % 9; }
   if (e.code === 'Tab' || e.key === 'Tab') { e.preventDefault(); toggleTree(); }
 }
@@ -645,6 +672,13 @@ function draw() {
   for (const p of net.peers.values()) if (p.alive) drawPlayer(p, false);
   // me
   if (me.alive) drawPlayer(me, true);
+  updateHook();
+  // draw hook rope
+  if (hook) {
+    ctx.strokeStyle = '#b9a06a'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(me.x - camX, me.y - 20 - camY); ctx.lineTo(hook.x - camX, hook.y - camY); ctx.stroke();
+    ctx.fillStyle = '#e8d9a0'; ctx.beginPath(); ctx.arc(hook.x - camX, hook.y - camY, 4, 0, 6.29); ctx.fill();
+  }
   // particles
   for (const p of particles) {
     if (p.bolt) { ctx.strokeStyle = '#dff4ff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(p.x - camX + (Math.random() * 10 - 5), p.y - camY); ctx.lineTo(p.x - camX, p.y - camY + 8); ctx.stroke(); }
