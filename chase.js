@@ -269,6 +269,7 @@ function toggleTree() {
 // ---------- combat ----------
 let slashDir = 0; // facing direction for sword attacks (single declaration)
 function slice() {
+  try {
   if (me.sliceCd > 0 || !me.alive) return;
   me.sliceCd = 26 - Math.min(10, me.sk.haste * 2);
   // ----- COMBO SYSTEM: consecutive hits within 1.2s escalate damage -----
