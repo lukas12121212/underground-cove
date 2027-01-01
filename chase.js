@@ -66,7 +66,7 @@ const mkPlayer = () => ({
   x: 0, y: 0, z: 0, vz: 0, hp: 100, maxhp: 100, stam: 100, speed: 2.8,
   face: 1, frame: 0, ft: 0, moving: false, alive: true,
   xp: 0, level: 1, xpNext: 100, sliceCd: 0, pushCd: 0, boltCd: 0,
-  slashT: 0, pushT: 0, boltT: 0, skillPts: 0,
+  slashT: 0, pushT: 0, boltT: 0, skillPts: 0, spinCd: 0, spinMax: 420, whirlwindT: 0,
   sk: { power: 0, haste: 0, arcane: 0 }, // spent points
   combo: 0, comboT: 0, comboStep: 0, // combo chain
   tree: { whirlwind: 0, riposte: 0, shockwave: 0, storm: 0, vampiric: 0, focus: 0 } // advanced nodes
@@ -232,7 +232,8 @@ function toggleTree() {
 function slice() {
   if (me.sliceCd > 0 || !me.alive) return;
   me.sliceCd = 26 - Math.min(10, me.sk.haste * 2);
-  me.slashT = 14;
+  me.slashT = 14; me.slashT0 = 14;
+  me.finisherStyle = finisher;
   // ----- COMBO SYSTEM: consecutive hits within 1.2s escalate damage -----
   // steps: 1 normal → 2 faster+stronger → 3 heavy finisher (2x, knockback)
   if (me.comboT > 0) me.comboStep = Math.min(2, me.comboStep + 1); else me.comboStep = 0;
@@ -312,6 +313,31 @@ function jump() {
   me.vz = 5.6; me.hop = true;
   sfx(500, 0.1, 'triangle', 0.07);
 }
+// ----- SPIN SLASH special (R): full-circle 360° attack, damage scales with combos -----
+function spinSlash() {
+  if (me.spinCd > 0 || !me.alive) return;
+  me.spinCd = 420 - me.sk.haste * 30; // 7s base, swiftness shortens
+  me.whirlwindT = 26;                 // visual spin duration
+  const dmg = (50 + me.sk.power * 15 + me.comboStep * 20) * (1 + me.tree.whirlwind * 0.25);
+  let hits = 0;
+  for (const e of enemies) {
+    const d = Math.hypot(e.x - me.x, e.y - me.y);
+    if (d < 80) {
+      e.hp -= dmg; e.stun = 50;
+      // radial knockback away from you
+      const ang = Math.atan2(e.y - me.y, e.x - me.x);
+      for (let s = 0; s < 8; s++) {
+        const nx = e.x + Math.cos(ang) * 14, ny = e.y + Math.sin(ang) * 14;
+        if (!blockedAll(nx, ny)) { e.x = nx; e.y = ny; } else { e.hp -= 15; break; }
+      }
+      burst(e.x, e.y, '#ffd27a', 12);
+      hits++;
+    }
+  }
+  shake = 10;
+  sfx(120, 0.35, 'sawtooth', 0.2); sfx(600, 0.2, 'triangle', 0.12);
+  say(hits ? 'SPIN SLASH! ' + hits + ' hit!' : 'SPIN SLASH — nothing in range', 1200);
+}
 
 // ---------- input (hardened: capture phase, e.key fallback, always preventDefault for game keys) ----------
 function onKeyDown(e) {
@@ -329,6 +355,7 @@ function onKeyDown(e) {
   if ((e.code === 'KeyF' || e.key === 'f') && !e.repeat) slice();
   if ((e.code === 'KeyE' || e.key === 'e') && !e.repeat) push();
   if ((e.code === 'KeyQ' || e.key === 'q') && !e.repeat) bolt();
+  if ((e.code === 'KeyR' || e.key === 'r') && !e.repeat) spinSlash();
   if ((e.code === 'KeyK' || e.key === 'k') && !e.repeat) { spendSkill(['power', 'haste', 'arcane', 'whirlwind', 'riposte', 'shockwave', 'storm', 'vampiric', 'focus'][me.skillMenu || 0]); me.skillMenu = ((me.skillMenu || 0) + 1) % 9; }
   if (e.code === 'Tab' || e.key === 'Tab') { e.preventDefault(); toggleTree(); }
 }
@@ -367,7 +394,7 @@ function update() {
   if (!monster.visible && game.t > 8 * 60) { monster.visible = true; say('IT IS AWAKE.', 2000); sfx(60, 0.8, 'sawtooth', 0.22); shake = 10; }
 
   // timers
-  for (const k of ['sliceCd', 'pushCd', 'boltCd', 'slashT', 'pushT', 'comboT']) if (me[k] > 0) me[k]--;
+  for (const k of ['sliceCd', 'pushCd', 'boltCd', 'slashT', 'pushT', 'comboT', 'spinCd']) if (me[k] > 0) me[k]--;
   if (me.comboT <= 0) me.comboStep = 0;
   // TREE: shockwave — push also damages & stuns harder
   // (applied inside push below)
@@ -497,13 +524,48 @@ function drawPlayer(p, isMe) {
   if (im && im.complete && im.naturalWidth) {
     const sc = 50 / im.naturalHeight, w = im.naturalWidth * sc;
     ctx.save();
-    // sword swing arc
+    // sword swing arc — gradient trail, fading behind the blade
     if (p.slashT > 0) {
-      const prog = 1 - p.slashT / 14;
-      ctx.strokeStyle = 'rgba(255,240,200,0.8)'; ctx.lineWidth = 4;
+      const prog = 1 - p.slashT / (p.slashT0 || 14);
+      // 3 layered arcs: bright leading edge, mid trail, faint tail
+      for (let i = 0; i < 3; i++) {
+        const alpha = [0.9, 0.45, 0.18][i];
+        const width = [5, 9, 14][i];
+        const back = i * 0.5;
+        ctx.strokeStyle = finisherStyle ? `rgba(255,200,90,${alpha})` : `rgba(220,240,255,${alpha})`;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.arc(px, py - 20, 44 - i * 3, slashDir - 0.9 + prog * 1.8 - back, slashDir - 0.6 + prog * 1.8 - back * 0.4);
+        ctx.stroke();
+      }
+      // motion blur crescent (filled, alpha fades as swing completes)
+      const bl = 0.25 * (1 - prog);
+      ctx.fillStyle = finisherStyle ? `rgba(255,210,120,${bl})` : `rgba(200,225,255,${bl})`;
       ctx.beginPath();
-      ctx.arc(px, py - 20, 44, slashDir - 0.9 + prog * 1.8, slashDir - 0.6 + prog * 1.8);
-      ctx.stroke();
+      ctx.moveTo(px, py - 20);
+      ctx.arc(px, py - 20, 46, slashDir - 1.1 + prog * 1.6, slashDir - 0.5 + prog * 1.6);
+      ctx.closePath(); ctx.fill();
+      // sparks at the blade tip
+      if (Math.random() < 0.5) {
+        const a = slashDir + prog * 1.8 - 0.75;
+        particles.push({ x: p.x + Math.cos(a) * 44, y: p.y - 20 + Math.sin(a) * 44, vx: Math.cos(a) * 2, vy: Math.sin(a) * 2 - 1, life: 10, c: '#ffe9a0' });
+      }
+    }
+    // WHIRLWIND special (finisher + tree node): full spinning slash, 2 revolutions
+    if (p.whirlwindT > 0) {
+      p.whirlwindT--;
+      const spin = (1 - p.whirlwindT / 26) * Math.PI * 4; // two full turns
+      for (let i = 0; i < 3; i++) {
+        ctx.strokeStyle = `rgba(255,200,90,${[0.8, 0.4, 0.15][i]})`;
+        ctx.lineWidth = [5, 10, 16][i];
+        ctx.beginPath();
+        ctx.arc(px, py - 20, 46 - i * 4, spin - i * 0.4, spin + 1.2 - i * 0.4);
+        ctx.stroke();
+      }
+      if (p.whirlwindT % 4 === 0) {
+        const a = Math.random() * 6.28;
+        particles.push({ x: p.x + Math.cos(a) * 48, y: p.y - 20 + Math.sin(a) * 48, vx: Math.cos(a) * 3, vy: Math.sin(a) * 3, life: 14, c: '#ffd27a' });
+      }
     }
     if (p.face < 0) { ctx.translate(px, 0); ctx.scale(-1, 1); ctx.translate(-px, 0); }
     ctx.drawImage(im, px - w / 2, py - 50, w, 50);
@@ -594,6 +656,8 @@ function draw() {
   const xpPct = (me.xp / me.xpNext * 100).toFixed(1);
   HUD.innerHTML = `<b>${LEVELS[game.level].name}</b> · HP <b>${me.alive ? me.hp | 0 : '☠'}</b> · LVL <b>${me.level}</b>${me.skillPts ? ` · <b style="color:#8f8">${me.skillPts} SKILL PTS (K)</b>` : ''}
  <div style="width:280px;height:8px;background:#1a1f24;border:1px solid #345;border-radius:4px;margin-top:4px"><div style="width:${xpPct}%;height:100%;background:#66aaff;border-radius:4px"></div></div>
+ <div style="width:280px;height:5px;background:#1a1f24;border:1px solid #345;border-radius:3px;margin-top:2px"><div style="width:${(100 - me.spinCd / me.spinMax * 100).toFixed(0)}%;height:100%;background:${me.spinCd > 0 ? '#8a6a2a' : '#ffd27a'};border-radius:3px"></div></div>
+ <div style="font-size:11px;color:#89a;margin-top:2px">R SPIN SLASH ${me.spinCd > 0 ? '(charging ' + (me.spinCd / 60 | 0) + 's)' : 'READY!'}</div>
  <div style="font-size:11px;color:#89a;margin-top:2px">↑↓←→ move · SPACE jump · F sword · E shield-push · Q lightning · SHIFT sprint · TAB skill tree${me.skillPts ? ' · K spends: ' + ['SWORD', 'HASTE', 'ARCANE', 'WHIRLWIND', 'RIPOSTE', 'SHOCKWAVE', 'STORM', 'VAMPIRIC', 'FOCUS'][me.skillMenu || 0] : ''}${me.comboT > 0 ? ` · <b style="color:#ffd27a">COMBO x${me.comboStep + 1}${me.comboStep === 2 ? ' FINISHER!' : ''}</b>` : ''}</div>`;
   if (shake > 4) { ctx.fillStyle = 'rgba(120,0,0,0.12)'; ctx.fillRect(0, 0, W, H); }
 }
