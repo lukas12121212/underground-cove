@@ -177,7 +177,8 @@ function spawnMinion(level) {
 // ===== GRAPPLING HOOK (from Battle Royale) — C fires toward cursor/last dir =====
 let hook = null; // {x, y, vx, vy, len, state}
 function fireHook() {
-  if (hook) return;
+  // CANCEL: pressing A while the hook is out releases it instantly
+  if (hook) { hook = null; sfx(200, 0.08, 'square', 0.06); return; }
   const a = slashDir; // aims where you last moved/faced
   hook = { x: me.x, y: me.y - 20, vx: Math.cos(a) * 14, vy: Math.sin(a) * 14, state: 'out', max: 150 }; // SHORT hook
   sfx(700, 0.08, 'triangle', 0.08);
