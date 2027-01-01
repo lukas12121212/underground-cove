@@ -1,41 +1,37 @@
-// DARK HOLLOW CHASE — story mode: SOLO or ONLINE COOP (real multiplayer).
-// Slip between chair rows. The monster hunts the nearest living player.
-// Netcode: relay server (chase-server.cjs). Host simulates the monster,
-// everyone simulates their own damage. Seeded halls so maps match.
+// UNDERGROUND COVE — DARK HOLLOW CHASE
+// Sword knight: arrows to move, sword slice, shield push, lightning bolt.
+// XP bar + levels. Jump ON obstacles. Online coop lobbies (max 4).
 'use strict';
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
 const W = cv.width, H = cv.height;
 const TS = 40;
-const WS_URL = 'ws://127.0.0.1:8090'; // on Render this becomes wss://your-service.onrender.com
-
-const PAL = {
-  wall: '#0a1216', wallTop: '#1c2c34', floor: '#101c22', floor2: '#0d171d'
-};
 
 // ---------- sprites ----------
 const SPR = {};
-['hero-idle-1.png',
-  'hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png',
+const FILES = [
+  'hero-idle-1.png', 'hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png',
   'hero-jump-1.png', 'hero-jump-2.png', 'hero-jump-3.png', 'hero-jump-4.png',
-  'skeleton-1.png', 'skeleton-4.png', 'ghost-1.png',
-  'big_demon_run_anim_f0.png', 'big_demon_run_anim_f1.png', 'big_demon_run_anim_f2.png', 'big_demon_run_anim_f3.png']
-  .forEach(n => { const i = new Image(); i.src = 'assets/' + n; SPR[n] = i; });
+  'hero-attack-1.png', 'hero-attack-2.png', 'hero-attack-3.png', 'hero-attack-4.png', 'hero-attack-5.png',
+  'skeleton-1.png', 'skeleton-4.png', 'ghost-1.png', 'ghost-2.png', 'ghost-3.png', 'ghost-4.png',
+  'big_demon_run_anim_f0.png', 'big_demon_run_anim_f1.png', 'big_demon_run_anim_f2.png', 'big_demon_run_anim_f3.png',
+  'pumpkin_dude.png', 'doc.png'
+];
+FILES.forEach(n => { const i = new Image(); i.src = 'assets/' + n; SPR[n] = i; });
 
-// ---------- seeded RNG (so coop players get identical halls) ----------
+// ---------- seeded rng ----------
 let rngState = 1;
-function srand(seed) { rngState = seed >>> 0 || 1; }
-function rnd() { rngState ^= rngState << 13; rngState ^= rngState >> 17; rngState ^= rngState << 5; return ((rngState >>> 0) / 4294967296); }
+function srand(s) { rngState = (s >>> 0) || 1; }
+function rnd() { rngState ^= rngState << 13; rngState ^= rngState >>> 17; rngState ^= rngState << 5; return ((rngState >>> 0) / 4294967296); }
 
-// ---------- map gen: hall with chair rows & gaps ----------
+// ---------- map ----------
 const MW = 64, MH = 46;
-// tiles: 0 floor, 1 wall, 2 chair, 3 table, 5 exit
-let map = [];
-let exitDoor = null;
-
+// tiles: 0 floor, 1 wall, 2 chair(LOW - jumpable), 3 table(TALL), 5 exit
+let map = [], exitDoor = null;
 function genHall(level, seed) {
   srand(seed || (1000 + level * 77));
-  map = Array.from({ length: MH }, (_, y) => Array.from({ length: MW }, (_, x) =>
-    (x === 0 || y === 0 || x === MW - 1 || y === MH - 1) ? 1 : 0));
+  map = Array.from({ length: MH }, (_, y) => Array.from({ length: MW }, () => 0));
+  for (let x = 0; x < MW; x++) { map[0][x] = 1; map[MH - 1][x] = 1; }
+  for (let y = 0; y < MH; y++) { map[y][0] = 1; map[y][MW - 1] = 1; }
   for (let i = 4; i < MW - 4; i += 7) { map[2][i] = 1; map[MH - 3][i] = 1; }
   const rows = 4 + Math.min(level, 4);
   for (let r = 0; r < rows; r++) {
@@ -43,7 +39,7 @@ function genHall(level, seed) {
     if (y >= MH - 4) break;
     for (let x = 2; x < MW - 2; x++) {
       if (rnd() < 0.16) continue;
-      map[y][x] = rnd() < 0.3 ? 3 : 2;
+      map[y][x] = rnd() < 0.35 ? 2 : 3; // more chairs (jumpable), some tables
     }
   }
   for (let c = 0; c < 6 + level; c++) {
@@ -53,99 +49,216 @@ function genHall(level, seed) {
   }
   const dy = 2 + Math.floor(rnd() * (MH - 4));
   map[dy][MW - 1] = 5;
-  map[dy][MW - 2] = 0;
   exitDoor = { x: (MW - 1.5) * TS, y: dy * TS + TS / 2 };
 }
-function tileAt(x, y) { return map[Math.floor(y / TS)]?.[Math.floor(x / TS)]; }
-function solid(x, y) { const t = tileAt(x, y); return t === 1 || t === 2 || t === 3; }
+const tileAt = (x, y) => map[Math.floor(y / TS)]?.[Math.floor(x / TS)];
+// wall/table block; chair is JUMPABLE low cover
+const blocksAt = (x, y) => { const t = tileAt(x, y); return t === 1 || t === 3; };
+const blockedAll = (x, y) => { const t = tileAt(x, y); return t === 1 || t === 2 || t === 3; };
 
-// ---------- game state ----------
-const mkPlayer = () => ({ x: 0, y: 0, z: 0, vz: 0, hp: 100, stam: 100, speed: 2.7, face: 1, frame: 0, ft: 0, alive: true });
-let me = mkPlayer();                     // your local player
-let peer = null;                         // remote player (coop): {x,y,hp,alive,...}
-let monster = null;
-let game = null;
+// ---------- player ----------
+const mkPlayer = () => ({
+  x: 0, y: 0, z: 0, vz: 0, hp: 100, maxhp: 100, stam: 100, speed: 2.8,
+  face: 1, frame: 0, ft: 0, moving: false, alive: true,
+  xp: 0, level: 1, xpNext: 100, sliceCd: 0, pushCd: 0, boltCd: 0,
+  slashT: 0, pushT: 0, boltT: 0, skillPts: 0,
+  sk: { power: 0, haste: 0, arcane: 0 } // spent points
+});
+let me = mkPlayer(), peer = null, monster = null, game = null, enemies = [], particles = [];
 const keys = {};
 let camX = 0, camY = 0, shake = 0, msgT = 0;
 const MSG = document.getElementById('msg'), HUD = document.getElementById('hud');
 function say(t, ms = 2600) { MSG.textContent = t; MSG.style.opacity = 1; msgT = ms / 16.7; }
 
 const LEVELS = [
-  { name: 'HALL 1 — THE GREAT HALL', monster: 'ghost', speed: 1.55, rage: 0.0009 },
-  { name: 'HALL 2 — THE BANQUET', monster: 'skeleton', speed: 1.8, rage: 0.0011 },
-  { name: 'HALL 3 — THE DEMON FEAST', monster: 'demon', speed: 2.05, rage: 0.0014 }
+  { name: 'HALL 1 — THE GREAT HALL', monster: 'ghost', speed: 1.5, rage: 0.0008, minions: 6 },
+  { name: 'HALL 2 — THE BANQUET', monster: 'skeleton', speed: 1.75, rage: 0.001, minions: 9 },
+  { name: 'HALL 3 — THE DEMON FEAST', monster: 'demon', speed: 2.0, rage: 0.0013, minions: 12 }
 ];
 
-// ---------- netcode ----------
-let net = { ws: null, id: 0, host: false, on: false, monsterState: null, peerLevel: 0 };
+// ---------- netcode: lobby coop (up to 4) ----------
+let net = { ws: null, id: 0, on: false, peers: new Map(), room: null, host: false, monsterState: null };
 function netConnect(cb) {
   try {
     const ws = new WebSocket(WS_URL);
     net.ws = ws;
     ws.onopen = () => { net.on = true; cb && cb(true); };
-    ws.onclose = () => { net.on = false; say('NET LOST — continue solo'); };
-    ws.onerror = () => { net.on = false; };
+    ws.onclose = () => { net.on = false; say('NET LOST'); };
+    ws.onerror = () => { };
     ws.onmessage = ev => {
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       switch (m.t) {
-        case 'welcome': net.id = m.id; net.host = true; break; // first client = host
+        case 'welcome': net.id = m.id; break;
+        case 'room': net.room = m.room; net.host = m.host; renderLobby(m); break;
+        case 'start': beginRun(m.level, m.seed, m.youAre); break;
         case 'peer':
-          if (!peer) peer = { x: m.x, y: m.y, hp: m.hp, alive: m.alive, frame: 0, ft: 0, face: m.face, moving: m.moving, z: 0, vz: 0, stam: 100, level: m.level || 0, name: 'Partner' };
-          else Object.assign(peer, { x: m.x, y: m.y, hp: m.hp, alive: m.alive, face: m.face, moving: m.moving, level: m.level || 0 });
-          net.peerLevel = m.level || 0;
+          net.peers.set(m.id, { x: m.x, y: m.y, hp: m.hp, alive: m.alive, frame: 0, ft: 0, face: m.face || 1, moving: m.moving, z: 0, vz: 0, name: m.name || 'ally' });
           break;
-        case 'leave': if (peer) { peer = null; say('Partner left the cove'); } break;
+        case 'state': { const p = net.peers.get(m.id); if (p) Object.assign(p, { x: m.x, y: m.y, hp: m.hp, alive: m.alive, face: m.face, moving: m.moving }); break; }
+        case 'leave': net.peers.delete(m.id); break;
         case 'monster': if (!net.host) net.monsterState = m; break;
+        case 'hit': // server-relayed melee: I decide my own damage
+          if (m.targetId === net.id) { me.hp -= m.dmg; shake = 8; if (me.hp <= 0) { me.alive = false; say('SLAIN — respawning in the hall...', 3000); setTimeout(() => { me.alive = true; me.hp = me.maxhp; const e = findOpen(); me.x = e.x; me.y = e.y; }, 2500); } }
+          break;
         case 'level':
-          if (m.level !== game.level) { startLevel(m.level); say('PARTNER CLEARED THE HALL — moving on!', 2200); }
+          if (!game || m.level !== game.level) startLevel(m.level, m.seed);
           break;
       }
     };
-  } catch (e) { net.on = false; }
+  } catch (e) { }
 }
-function netSend(obj) { if (net.on && net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify(obj)); }
+function netSend(o) { if (net.on && net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify(o)); }
 
-// ---------- mode menu ----------
-function menu() {
-  ctx.fillStyle = '#020405'; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#c9b8a0'; ctx.font = 'bold 42px Consolas'; ctx.textAlign = 'center';
-  ctx.fillText('THE UNDERGROUND COVE', W / 2, 150);
-  ctx.font = '16px Consolas';
-  ctx.fillText('DARK HOLLOW CHASE — escape the halls', W / 2, 190);
-  ctx.fillStyle = '#ffd27a'; ctx.font = 'bold 22px Consolas';
-  ctx.fillText('[1]  SOLO STORY', W / 2, 300);
-  ctx.fillText('[2]  ONLINE COOP (2 players)', W / 2, 340);
-  ctx.fillStyle = '#778'; ctx.font = '13px Consolas';
-  ctx.fillText('WASD move · SHIFT sprint · SPACE jump', W / 2, 430);
-  addEventListener('keydown', function pick(e) {
-    if (e.code === 'Digit1') { removeEventListener('keydown', pick); startSolo(); }
-    if (e.code === 'Digit2') { removeEventListener('keydown', pick); startCoop(); }
+// ---------- lobby UI ----------
+let uiMode = 'menu';
+function renderLobby(m) {
+  const el = document.getElementById('lobby');
+  el.style.display = 'block';
+  el.innerHTML = `<div style="border:2px solid #7fd8c9;border-radius:14px;padding:14px 18px;max-width:420px;margin:0 auto;background:rgba(10,20,25,0.92)">
+    <div style="color:#7fd8c9;font-weight:bold">ROOM <b style="font-size:20px;letter-spacing:3px">${m.room}</b></div>
+    <div style="color:#9ab;margin-top:6px">${m.host ? 'You host. Share the code!' : 'Joined ' + m.room}</div>
+    <div style="color:#cba;margin-top:8px">Fighters inside: <b>${m.count}/4</b></div>
+    ${m.host ? '<button id="goBtn" style="margin-top:10px;font-family:inherit;background:#1a3328;color:#8f8;border:2px solid #8f8;border-radius:10px;padding:10px 22px;cursor:pointer">⚔ START THE RUN</button>' : '<div style="color:#778;margin-top:10px">waiting for host…</div>'}
+    <div style="color:#667;margin-top:8px;font-size:12px">solo anytime — friends join the same code, max 4</div>
+ </div>`;
+  if (m.host) document.getElementById('goBtn').onclick = () => netSend({ t: 'start' });
+}
+function joinRoom(code) {
+  netConnect(() => {
+    netSend({ t: 'room', room: (code || 'COVE').toUpperCase().slice(0, 6), name: 'knight' });
+    say('In room. Waiting for host to start...', 4000);
   });
 }
-function startSolo() { net.host = true; beginRun(0); say('SOLO STORY — 3 halls. Good luck.', 2500); }
-function startCoop() {
-  say('Connecting to the cove server...', 3000);
-  netConnect(ok => {
-    if (ok) { net.host = true; beginRun(0); say('ONLINE COOP — you are the HOST (monster sim).', 2600); }
-    else { say('No server — playing solo instead.', 2500); beginRun(0); }
-  });
-  // fallback: if server never answers, go solo after 2.5s
-  setTimeout(() => { if (!game) { say('Server offline — solo it is.', 2200); beginRun(0); } }, 2600);
-}
-function beginRun(level) { game = { level, t: 0, danger: 0, state: 'run' }; startLevel(level); }
 
-function startLevel(i) {
-  game.level = i; game.t = 0; game.danger = 0;
-  genHall(i);
+// ---------- start ----------
+function startSolo() { if (!net.on) net.host = true; beginRun(0, null); }
+function beginRun(level, seed, youAre) {
+  uiMode = 'play';
+  document.getElementById('menu').style.display = 'none';
+  document.getElementById('lobby').style.display = 'none';
+  game = { level, t: 0, danger: 0 };
+  startLevel(level, seed);
+}
+function startLevel(i, seed) {
+  const s = seed || (1000 + i * 77);
+  if (game) { game.level = i; game.t = 0; game.danger = 0; } else game = { level: i, t: 0, danger: 0 };
+  genHall(i, s);
+  enemies = [];
   me = mkPlayer();
-  do { me.x = (2 + Math.random() * 4) * TS; me.y = (3 + Math.random() * (MH - 6)) * TS; } while (solid(me.x, me.y));
-  if (peer) { peer.alive = true; peer.hp = 100; }
-  monster = { x: (MW - 6) * TS, y: (MH / 2) * TS, speed: LEVELS[i].speed, frame: 0, ft: 0, visible: false, rage: 0, target: null };
-  say(LEVELS[i].name + ' — HIDE! The ' + LEVELS[i].monster + ' wakes in 8s...', 4000);
+  const e0 = findOpen(); me.x = e0.x; me.y = e0.y;
+  const L = LEVELS[i];
+  monster = { x: (MW - 8) * TS, y: (MH / 2) * TS, speed: L.speed, frame: 0, ft: 0, visible: false, rage: 0 };
+  for (let k = 0; k < L.minions; k++) spawnMinion(i);
+  if (net.on) netSend({ t: 'level', level: i, seed: s });
+  say(L.name + ' — the ' + L.monster + ' wakes in 8s...', 4000);
 }
-function jump() { if (me.alive && me.z === 0) { me.vz = 5.4; } }
+function findOpen() {
+  let x, y;
+  do { x = (2 + Math.random() * (MW - 6)) * TS; y = (2 + Math.random() * (MH - 4)) * TS; } while (blockedAll(x, y));
+  return { x, y };
+}
+function spawnMinion(level) {
+  const p = findOpen();
+  const r = Math.random();
+  let kind, hp, speed;
+  if (r < 0.4) { kind = 'pumpkin'; hp = 30; speed = 1.1; }
+  else if (r < 0.7) { kind = 'doc'; hp = 40; speed = 1.0; }
+  else if (r < 0.85) { kind = 'ghost'; hp = 25; speed = 1.7; }
+  else { kind = 'skeleton'; hp = 50; speed = 1.25; }
+  enemies.push({ x: p.x, y: p.y, hp, maxhp: hp, speed: speed * (1 + level * 0.12), kind, frame: 0, ft: 0, cool: 0 });
+}
 
-addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'Space' && !e.repeat) jump(); });
+// ---------- XP / skills ----------
+function grantXp(n) {
+  me.xp += n;
+  while (me.xp >= me.xpNext) {
+    me.xp -= me.xpNext; me.level++; me.xpNext = Math.floor(me.xpNext * 1.4);
+    me.skillPts++; me.maxhp += 10; me.hp = me.maxhp;
+    say('LEVEL UP! ' + me.level + ' — +1 skill point (press K)', 2600);
+    sfx(880, 0.3, 'triangle', 0.15);
+  }
+}
+function spendSkill(which) {
+  if (me.skillPts <= 0) return;
+  me.skillPts--;
+  me.sk[which]++;
+  const names = { power: 'SWORD POWER', haste: 'SWIFTNESS', arcane: 'ARCANE BOLT' };
+  say(names[which] + ' improved!', 1800);
+}
+
+// ---------- combat ----------
+function slice() {
+  if (me.sliceCd > 0 || !me.alive) return;
+  me.sliceCd = 26 - Math.min(10, me.sk.haste * 2);
+  me.slashT = 14;
+  const reach = 46 + me.sk.power * 6, arc = 1.5, baseDmg = 34 + me.sk.power * 12;
+  let hitAny = false;
+  const targets = [...enemies, ...(monster.visible ? [{ x: monster.x, y: monster.y, isBoss: true, hp: 99999 }] : [])];
+  for (const e of targets) {
+    const d = Math.hypot(e.x - me.x, e.y - me.y);
+    const ang = Math.atan2(e.y - me.y, e.x - me.x);
+    let rel = ang - slashDir; while (rel > Math.PI) rel -= 2 * Math.PI; while (rel < -Math.PI) rel += 2 * Math.PI;
+    if (d < reach && Math.abs(rel) < arc) {
+      hitAny = true;
+      if (e.isBoss) { say('The ' + LEVELS[game.level].monster + ' shrugs off steel!', 1400); }
+      else { e.hp -= baseDmg; burst(e.x, e.y, '#ffcc66', 8); e.stun = 20; }
+    }
+  }
+  sfx(hitAny ? 220 : 700, hitAny ? 0.12 : 0.06, hitAny ? 'sawtooth' : 'square', 0.12);
+}
+let slashDir = 0;
+function push() {
+  if (me.pushCd > 0 || !me.alive) return;
+  me.pushCd = 90; me.pushT = 16;
+  for (const e of enemies) {
+    const d = Math.hypot(e.x - me.x, e.y - me.y);
+    if (d < 70) {
+      const ang = Math.atan2(e.y - me.y, e.x - me.x);
+      for (let s = 0; s < 6; s++) {
+        const nx = e.x + Math.cos(ang) * 14, ny = e.y + Math.sin(ang) * 14;
+        if (!blockedAll(nx, ny)) { e.x = nx; e.y = ny; } else break;
+      }
+      e.hp -= 10; e.stun = 40;
+      burst(e.x, e.y, '#8ac', 6);
+    }
+  }
+  sfx(140, 0.18, 'sawtooth', 0.14);
+}
+function bolt() {
+  if (me.boltCd > 0 || !me.alive) return;
+  me.boltCd = Math.max(50, 150 - me.sk.arcane * 15);
+  // lightning strikes the nearest 3 enemies in range
+  const inRange = enemies
+    .map(e => ({ e, d: Math.hypot(e.x - me.x, e.y - me.y) }))
+    .filter(o => o.d < 260).sort((a, b) => a.d - b.d).slice(0, 3);
+  for (const { e } of inRange) {
+    e.hp -= 45 + me.sk.arcane * 18;
+    burst(e.x, e.y, '#aee8ff', 14);
+    particles.push({ x: e.x, y: e.y - 100, vy: 18, life: 8, c: '#dff4ff', bolt: true, tx: e.x, ty: e.y });
+    e.stun = 30;
+  }
+  shake = Math.min(shake + 5, 12);
+  sfx(1600, 0.25, 'sawtooth', 0.16);
+  sfx(90, 0.3, 'square', 0.1);
+}
+function jump() {
+  if (!me.alive || me.z > 0) return;
+  // can hop ONTO chairs (tile 2)
+  me.vz = 5.6; me.hop = true;
+  sfx(500, 0.1, 'triangle', 0.07);
+}
+
+// ---------- input ----------
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (uiMode !== 'play') return;
+  if (e.code === 'Space' && !e.repeat) jump();
+  if (e.code === 'KeyF' && !e.repeat) slice();
+  if (e.code === 'KeyE' && !e.repeat) push();
+  if (e.code === 'KeyQ' && !e.repeat) bolt();
+  if (e.code === 'KeyK' && !e.repeat) { spendSkill(['power', 'haste', 'arcane'][me.skillMenu || 0]); me.skillMenu = ((me.skillMenu || 0) + 1) % 3; }
+  e.preventDefault && e.preventDefault();
+});
 addEventListener('keyup', e => keys[e.code] = false);
 
 // audio
@@ -160,134 +273,202 @@ function sfx(f, d, type = 'square', v = 0.1) {
     o.connect(g).connect(AC.destination); o.start(); o.stop(AC.currentTime + d);
   } catch (e) { }
 }
-function heartbeat() {
-  const d = game ? game.danger : 0;
-  if (d > 0.25 && Math.random() < d * 0.08) sfx(55, 0.1, 'sine', Math.min(0.2, d));
-}
+function burst(x, y, c, n) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, s = Math.random() * 3; particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 18 + Math.random() * 18, c }); } }
 
 // ---------- update ----------
 function update() {
-  if (!game) return;
+  if (uiMode !== 'play' || !game) return;
   game.t++;
   if (msgT > 0 && --msgT === 0) MSG.style.opacity = 0;
+  if (!monster.visible && game.t > 8 * 60) { monster.visible = true; say('IT IS AWAKE.', 2000); sfx(60, 0.8, 'sawtooth', 0.22); shake = 10; }
 
-  if (!monster.visible && game.t > 8 * 60) { monster.visible = true; say('IT IS AWAKE. RUN.', 2000); }
+  // timers
+  for (const k of ['sliceCd', 'pushCd', 'boltCd', 'slashT', 'pushT']) if (me[k] > 0) me[k]--;
 
-  // local movement
+  // movement: arrows ONLY
   if (me.alive) {
     let dx = 0, dy = 0;
-    if (keys.KeyW) dy -= 1; if (keys.KeyS) dy += 1;
-    if (keys.KeyA) dx -= 1; if (keys.KeyD) dx += 1;
+    if (keys.ArrowUp) dy -= 1; if (keys.ArrowDown) dy += 1;
+    if (keys.ArrowLeft) dx -= 1; if (keys.ArrowRight) dx += 1;
     me.moving = !!(dx || dy);
     const sprint = keys.ShiftLeft && me.stam > 0 && me.moving;
-    if (sprint) me.stam = Math.max(0, me.stam - 0.9); else me.stam = Math.min(100, me.stam + 0.35);
-    const spd = me.speed * (sprint ? 1.7 : 1) * (me.z > 0 ? 1.15 : 1);
+    if (sprint) me.stam = Math.max(0, me.stam - 0.8); else me.stam = Math.min(100, me.stam + 0.3);
+    // standing on a chair? high ground: faster + you can see
+    const onChair = tileAt(me.x, me.y) === 2 && me.z === 0;
+    const spd = me.speed * (sprint ? 1.6 : 1) * (1 + me.sk.haste * 0.06) * (me.z > 0 ? 1.1 : 1) * (onChair ? 1.15 : 1);
     if (me.moving) {
       const l = Math.hypot(dx, dy);
       const nx = me.x + dx / l * spd, ny = me.y + dy / l * spd;
-      if (!solid(nx, me.y)) me.x = nx;
-      if (!solid(me.x, ny)) me.y = ny;
+      if (!blocksAt(nx, me.y)) me.x = nx;
+      if (!blocksAt(me.x, ny)) me.y = ny;
+      if (dx) me.face = dx > 0 ? 1 : -1;
+      slashDir = Math.atan2(dy, dx) || slashDir;
+      me.ft++; if (me.ft % 6 === 0) me.frame = (me.frame + 1) % 6;
     }
-    if (me.vz !== 0 || me.z > 0) { me.z += me.vz; me.vz -= 0.5; if (me.z <= 0) { me.z = 0; me.vz = 0; } }
-    me.ft++; if (me.moving && me.ft % 6 === 0) me.frame = (me.frame + 1) % 6;
+    // jump physics; landing on a chair is allowed (low tile)
+    if (me.vz !== 0 || me.z > 0) {
+      me.z += me.vz; me.vz -= 0.5;
+      if (me.z <= 0) { me.z = 0; me.vz = 0; if (tileAt(me.x, me.y) === 2) { me.z = 8; me.vz = 0; } sfx(150, 0.06, 'square', 0.05); }
+    }
   }
 
-  // monster sim: HOST runs it, clients receive it
-  if (net.host) {
+  // enemies
+  for (const e of enemies) {
+    if (e.stun > 0) { e.stun--; continue; }
+    const d = Math.hypot(me.x - e.x, me.y - e.y);
+    const ang = Math.atan2(me.y - e.y, me.x - e.x);
+    if (d > 30) {
+      const nx = e.x + Math.cos(ang) * e.speed, ny = e.y + Math.sin(ang) * e.speed;
+      if (!blockedAll(nx, e.y)) e.x = nx;
+      if (!blockedAll(e.x, ny)) e.y = ny;
+      e.ft++; if (e.ft % 9 === 0) e.frame = (e.frame + 1) % 4;
+    }
+    if (d < 30 && --e.cool <= 0) { e.cool = 70; me.hp -= e.kind === 'skeleton' ? 12 : 8; shake = 6; if (me.hp <= 0 && me.alive) { me.alive = false; say('SLAIN...', 2500); setTimeout(() => { me.alive = true; me.hp = me.maxhp; const p = findOpen(); me.x = p.x; me.y = p.y; }, 2200); } }
+  }
+  enemies = enemies.filter(e => {
+    if (e.hp <= 0) { burst(e.x, e.y, '#caa', 12); grantXp(e.kind === 'skeleton' ? 40 : e.kind === 'ghost' ? 25 : 20); sfx(120, 0.2, 'sawtooth', 0.1); return false; }
+    return true;
+  });
+
+  // monster (host sims it in coop; solo always)
+  if (net.host || !net.on) {
     if (monster.visible) {
-      // nearest living target: me or the coop peer
       const cands = [];
       if (me.alive) cands.push(me);
-      if (peer && peer.alive) cands.push(peer);
+      for (const p of net.peers.values()) if (p.alive) cands.push(p);
       if (!cands.length) cands.push(me);
       let bt = cands[0], bd = 1e9;
       for (const c of cands) { const d = Math.hypot(c.x - monster.x, c.y - monster.y); if (d < bd) { bd = d; bt = c; } }
-      monster.target = bt.ref;
       const tx = bt.x - monster.x, ty = bt.y - monster.y, d = Math.hypot(tx, ty) || 1;
       const sp = monster.speed * (1 + monster.rage);
       monster.rage += LEVELS[game.level].rage;
       monster.x += tx / d * sp; monster.y += ty / d * sp;
-      if (solid(monster.x, monster.y)) { monster.x -= tx / d * sp * 0.7; monster.y -= ty / d * sp * 0.7; }
+      if (blockedAll(monster.x, monster.y)) { monster.x -= tx / d * sp * 0.7; monster.y -= ty / d * sp * 0.7; }
       monster.ft++; if (monster.ft % 8 === 0) monster.frame = (monster.frame + 1) % 4;
-      net.monsterState = { t: 'monster', x: monster.x, y: monster.y, visible: true, frame: monster.frame, rage: monster.rage, targetId: 0 };
-      netSend(net.monsterState);
+      netSend({ t: 'monster', x: monster.x, y: monster.y, visible: true, frame: monster.frame, rage: monster.rage });
     }
     game.danger = monster.visible ? Math.max(0, Math.min(1, 1 - Math.hypot(me.x - monster.x, me.y - monster.y) / 420)) : 0;
   } else if (net.monsterState) {
-    Object.assign(monster, { x: net.monsterState.x, y: net.monsterState.y, alive_visible: net.monsterState.visible });
-    monster.visible = net.monsterState.visible;
-    monster.frame = net.monsterState.frame;
+    monster.x = net.monsterState.x; monster.y = net.monsterState.y;
+    monster.visible = net.monsterState.visible; monster.frame = net.monsterState.frame;
     game.danger = monster.visible ? Math.max(0, Math.min(1, 1 - Math.hypot(me.x - monster.x, me.y - monster.y) / 420)) : 0;
   }
 
-  // YOUR OWN damage (authoritative per client — coop-friendly)
-  const mdist = Math.hypot(me.x - monster.x, me.y - monster.y);
-  if (monster.visible && me.alive && mdist < 26) {
-    me.hp -= 3; shake = Math.min(shake + 3, 12);
-    if (me.hp <= 0) { me.alive = false; say('CAUGHT. The hall claims you.', 3000); sfx(60, 0.6, 'sawtooth', 0.25); }
+  // my damage from monster (self-authoritative)
+  const md = Math.hypot(me.x - monster.x, me.y - monster.y);
+  if (monster.visible && me.alive && md < 28) {
+    me.hp -= 4; shake = 8;
+    if (me.hp <= 0) { me.alive = false; say('THE ' + LEVELS[game.level].monster.toUpperCase() + ' GOT YOU', 3000); setTimeout(() => { me.alive = true; me.hp = me.maxhp; const p = findOpen(); me.x = p.x; me.y = p.y; }, 2200); }
   }
 
-  // exit: anyone (you or your coop partner) reaching it advances the run
+  // particles
+  particles = particles.filter(p => {
+    if (p.bolt) { p.y += p.vy; return p.y < p.ty; }
+    p.x += p.vx; p.y += p.vy; p.vx *= 0.9; p.vy *= 0.9; return --p.life > 0;
+  });
+
+  // exit
   const exMe = me.alive && Math.hypot(me.x - exitDoor.x, me.y - exitDoor.y) < TS * 0.9;
-  const exPeer = peer && peer.alive && Math.hypot(peer.x - exitDoor.x, peer.y - exitDoor.y) < TS * 0.9;
+  let exPeer = false;
+  for (const p of net.peers.values()) if (p.alive && Math.hypot(p.x - exitDoor.x, p.y - exitDoor.y) < TS * 0.9) exPeer = true;
   if (exMe || exPeer) {
     sfx(1100, 0.4, 'triangle', 0.2);
     const nl = game.level < LEVELS.length - 1 ? game.level + 1 : 0;
-    netSend({ t: 'level', level: nl });
     startLevel(nl);
-    say(nl === 0 ? 'YOU ESCAPED THE COVE — looping harder.' : 'NEXT HALL...', 2200);
+    say(nl === 0 ? 'YOU ESCAPED — loop harder!' : 'NEXT HALL...', 2200);
     return;
   }
 
-  // send my state to the server (relay fans it out)
-  netSend({ t: 'state', x: me.x, y: me.y, alive: me.alive, hp: me.hp, frame: me.frame, face: me.face, moving: me.moving, level: game.level });
+  // net: send my state
+  netSend({ t: 'state', x: me.x, y: me.y, hp: me.hp, alive: me.alive, face: me.face, moving: me.moving });
 
   // camera
   let fx = me.x, fy = me.y;
-  if (peer && peer.alive) { fx = (me.x + peer.x) / 2; fy = (me.y + peer.y) / 2; }
+  if (net.peers.size) { let sx = me.x, sy = me.y, n = 1; for (const p of net.peers.values()) { sx += p.x; sy += p.y; n++; } fx = sx / n; fy = sy / n; }
   camX += (fx - W / 2 - camX) * 0.1;
   camY += (fy - H / 2 - camY) * 0.1;
   shake *= 0.88;
-  heartbeat();
+  const dgr = game.danger;
+  if (dgr > 0.25 && Math.random() < dgr * 0.08) sfx(55, 0.1, 'sine', 0.2 * Math.min(1, dgr));
 }
 
 // ---------- render ----------
+function drawPlayer(p, isMe) {
+  const px = p.x - camX, py = p.y - camY - (p.z || 0);
+  let files;
+  if (p.slashT > 0) files = ['hero-attack-2.png', 'hero-attack-3.png', 'hero-attack-4.png'];
+  else if (p.z > 0 || p.hopT) files = ['hero-jump-2.png', 'hero-jump-3.png'];
+  else if (p.moving) files = ['hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png'];
+  else files = ['hero-idle-1.png'];
+  const im = SPR[files[(p.ft || 0) % files.length]] || SPR['hero-idle-1.png'];
+  if (im && im.complete && im.naturalWidth) {
+    const sc = 50 / im.naturalHeight, w = im.naturalWidth * sc;
+    ctx.save();
+    // sword swing arc
+    if (p.slashT > 0) {
+      const prog = 1 - p.slashT / 14;
+      ctx.strokeStyle = 'rgba(255,240,200,0.8)'; ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(px, py - 20, 44, slashDir - 0.9 + prog * 1.8, slashDir - 0.6 + prog * 1.8);
+      ctx.stroke();
+    }
+    if (p.face < 0) { ctx.translate(px, 0); ctx.scale(-1, 1); ctx.translate(-px, 0); }
+    ctx.drawImage(im, px - w / 2, py - 50, w, 50);
+    ctx.restore();
+  }
+  if (!isMe) { ctx.strokeStyle = '#7fd8c9'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(px, p.y - camY, 13, 6, 0, 0, 6.29); ctx.stroke(); }
+}
 function draw() {
   ctx.fillStyle = '#020405'; ctx.fillRect(0, 0, W, H);
-  if (!game) { menu(); return; }
+  if (uiMode !== 'play' || !game) return;
   const x0 = Math.floor(camX / TS), y0 = Math.floor(camY / TS);
   for (let y = y0; y <= y0 + H / TS + 1; y++) for (let x = x0; x <= x0 + W / TS + 1; x++) {
     const t = map[y]?.[x]; if (t === undefined) continue;
     const px = x * TS - camX, py = y * TS - camY;
-    if (t === 1) { ctx.fillStyle = PAL.wall; ctx.fillRect(px, py, TS, TS); ctx.fillStyle = PAL.wallTop; ctx.fillRect(px, py, TS, 4); }
-    else if (t === 2) {
-      ctx.fillStyle = PAL.floor; ctx.fillRect(px, py, TS, TS);
+    if (t === 1) { ctx.fillStyle = '#0a1216'; ctx.fillRect(px, py, TS, TS); ctx.fillStyle = '#1c2c34'; ctx.fillRect(px, py, TS, 4); }
+    else if (t === 2) { // chair — jumpable
+      ctx.fillStyle = '#101c22'; ctx.fillRect(px, py, TS, TS);
       ctx.fillStyle = '#4a3520'; ctx.fillRect(px + 7, py + 8, 26, 24);
       ctx.fillStyle = '#6b4d2c'; ctx.fillRect(px + 7, py + 4, 26, 6);
     }
-    else if (t === 3) {
-      ctx.fillStyle = PAL.floor; ctx.fillRect(px, py, TS, TS);
-      ctx.fillStyle = '#4a3520'; ctx.fillRect(px, py + 10, TS, 20);
-      ctx.fillStyle = '#6b4d2c'; ctx.fillRect(px, py + 6, TS, 5);
+    else if (t === 3) { // table — solid wall-like
+      ctx.fillStyle = '#101c22'; ctx.fillRect(px, py, TS, TS);
+      ctx.fillStyle = '#3a2a1c'; ctx.fillRect(px, py + 4, TS, 30);
+      ctx.fillStyle = '#57402a'; ctx.fillRect(px, py, TS, 6);
     }
     else if (t === 5) {
-      ctx.fillStyle = '#1a2a1a'; ctx.fillRect(px, py, TS, TS);
       const g = ctx.createRadialGradient(px + TS / 2, py + TS / 2, 2, px + TS / 2, py + TS / 2, TS);
-      g.addColorStop(0, 'rgba(120,255,120,0.8)'); g.addColorStop(1, 'rgba(120,255,120,0)');
+      g.addColorStop(0, 'rgba(120,255,120,0.85)'); g.addColorStop(1, 'rgba(120,255,120,0)');
+      ctx.fillStyle = '#12200f'; ctx.fillRect(px, py, TS, TS);
       ctx.fillStyle = g; ctx.fillRect(px - TS, py - TS, TS * 3, TS * 3);
     }
-    else { ctx.fillStyle = ((x + y) & 1) ? PAL.floor : PAL.floor2; ctx.fillRect(px, py, TS, TS); }
+    else ctx.fillStyle = ((x + y) & 1) ? '#101c22' : '#0d171d', ctx.fillRect(px, py, TS, TS);
+  }
+  // exit arrow
+  const exX = exitDoor.x - camX, exY = exitDoor.y - camY;
+  if (exX > W - 120) { ctx.fillStyle = '#8f8'; ctx.font = 'bold 20px Consolas'; ctx.fillText('→', W - 50, exitDoor.y - camY); }
+  // enemies
+  for (const e of enemies) {
+    const px = e.x - camX, py = e.y - camY;
+    const im = SPR[e.kind === 'pumpkin' ? 'pumpkin_dude.png' : e.kind === 'doc' ? 'doc.png' : e.kind === 'ghost' ? ['ghost-1.png', 'ghost-2.png', 'ghost-3.png', 'ghost-4.png'][e.frame % 4] : ['skeleton-1.png', 'skeleton-4.png'][e.frame % 2]];
+    if (im && im.complete && im.naturalWidth) {
+      const h = e.kind === 'skeleton' ? 52 : 46, sc = h / im.naturalHeight, w = im.naturalWidth * sc;
+      if (e.kind === 'ghost') ctx.globalAlpha = 0.8;
+      ctx.drawImage(im, px - w / 2, py - h, w, h);
+      ctx.globalAlpha = 1;
+      if (e.hp < e.maxhp) { ctx.fillStyle = '#200a0a'; ctx.fillRect(px - 14, py - h - 6, 28, 3); ctx.fillStyle = '#d33'; ctx.fillRect(px - 14, py - h - 6, 28 * Math.max(0, e.hp / e.maxhp), 3); }
+    }
   }
   // monster
   if (monster && monster.visible) {
     const px = monster.x - camX, py = monster.y - camY;
     const base = LEVELS[game.level].monster;
-    const files = base === 'ghost' ? ['ghost-1.png', 'ghost-2.png']
+    const files = base === 'ghost' ? ['ghost-1.png', 'ghost-2.png', 'ghost-3.png', 'ghost-4.png']
       : base === 'skeleton' ? ['skeleton-1.png', 'skeleton-4.png']
         : ['big_demon_run_anim_f0.png', 'big_demon_run_anim_f1.png', 'big_demon_run_anim_f2.png', 'big_demon_run_anim_f3.png'];
     const im = SPR[files[monster.frame % files.length]];
     if (im && im.complete && im.naturalWidth) {
-      const h = base === 'ghost' ? 64 : base === 'skeleton' ? 72 : 78;
+      const h = base === 'ghost' ? 70 : base === 'skeleton' ? 84 : 100;
       const sc = h / im.naturalHeight, w = im.naturalWidth * sc;
       if (base === 'ghost') ctx.globalAlpha = 0.85;
       ctx.drawImage(im, px - w / 2, py - h, w, h); ctx.globalAlpha = 1;
@@ -298,34 +479,23 @@ function draw() {
       ctx.fillStyle = g; ctx.fillRect(px - 60, py - 70, 120, 120);
     }
   }
-  // coop partner (teal ring)
-  if (peer) {
-    const px = peer.x - camX, py = peer.y - camY;
-    ctx.strokeStyle = '#7fd8c9'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.ellipse(px, py, 13, 6, 0, 0, 6.29); ctx.stroke();
-    ctx.fillStyle = peer.alive ? '#9fd8cf' : '#445';
-    ctx.fillRect(px - 7, py - 40, 14, 34);
-    ctx.fillStyle = '#eafff9'; ctx.fillRect(px - 4, py - 46, 8, 8);
-  }
+  // peers
+  for (const p of net.peers.values()) if (p.alive) drawPlayer(p, false);
   // me
-  if (me.alive) {
-    const px = me.x - camX, py = me.y - camY - me.z;
-    const files = me.z > 0 ? ['hero-jump-1.png', 'hero-jump-2.png', 'hero-jump-3.png', 'hero-jump-4.png']
-      : me.moving ? ['hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png']
-        : ['hero-idle-1.png'];
-    const im = SPR[files[me.moving || me.z > 0 ? me.frame % files.length : 0]];
-    if (im && im.complete && im.naturalWidth) {
-      const sc = 46 / im.naturalHeight, w = im.naturalWidth * sc;
-      ctx.save();
-      if (me.face < 0) { ctx.translate(px, 0); ctx.scale(-1, 1); ctx.translate(-px, 0); }
-      ctx.drawImage(im, px - w / 2, py - 46, w, 46);
-      ctx.restore();
-    }
+  if (me.alive) drawPlayer(me, true);
+  // particles
+  for (const p of particles) {
+    if (p.bolt) { ctx.strokeStyle = '#dff4ff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(p.x - camX + (Math.random() * 10 - 5), p.y - camY); ctx.lineTo(p.x - camX, p.y - camY + 8); ctx.stroke(); }
+    else { ctx.globalAlpha = Math.min(1, p.life / 20); ctx.fillStyle = p.c; ctx.fillRect(p.x - camX - 1.5, p.y - camY - 1.5, 3, 3); ctx.globalAlpha = 1; }
   }
   if (game.danger > 0.3) { ctx.fillStyle = `rgba(120,0,0,${game.danger * 0.22})`; ctx.fillRect(0, 0, W, H); }
-  HUD.innerHTML = `<b>${LEVELS[game.level].name}</b> · HP <b>${me.alive ? me.hp | 0 : '☠'}</b> · SPRINT <b>${me.stam | 0}%</b> · ${net.on ? (net.host ? 'HOST' : 'COOP') : 'SOLO'}${peer ? ' · partner ' + (peer.alive ? peer.hp | 0 : '☠') : ''} · ${monster.visible ? '<b style="color:#f55">IT HUNTS</b>' : 'hide... (' + Math.max(0, (8 * 60 - game.t) / 60 | 0) + 's)'} · reach the <b style="color:#8f8">green glow</b> →`;
+
+  // HUD: hp, stamina, XP bar, skills
+  const xpPct = (me.xp / me.xpNext * 100).toFixed(1);
+  HUD.innerHTML = `<b>${LEVELS[game.level].name}</b> · HP <b>${me.alive ? me.hp | 0 : '☠'}</b> · LVL <b>${me.level}</b>${me.skillPts ? ` · <b style="color:#8f8">${me.skillPts} SKILL PTS (K)</b>` : ''}
+ <div style="width:280px;height:8px;background:#1a1f24;border:1px solid #345;border-radius:4px;margin-top:4px"><div style="width:${xpPct}%;height:100%;background:#66aaff;border-radius:4px"></div></div>
+ <div style="font-size:11px;color:#89a;margin-top:2px">↑↓←→ move · SPACE jump · F sword · E shield-push · Q lightning · SHIFT sprint${me.skillMenu != null && me.skillPts ? ' · K spends: ' + ['SWORD', 'HASTE', 'ARCANE'][me.skillMenu] : ''}</div>`;
   if (shake > 4) { ctx.fillStyle = 'rgba(120,0,0,0.12)'; ctx.fillRect(0, 0, W, H); }
 }
-function say2() { }
 function loop() { update(); draw(); requestAnimationFrame(loop); }
 loop();

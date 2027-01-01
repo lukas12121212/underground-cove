@@ -38,7 +38,7 @@ server.on('upgrade', (req, socket) => {
       if (frame.op === 0x8) { socket.destroy(); return; }
       if (frame.op === 0x9) sendFrame(socket, 0xA, frame.payload);
       if (frame.op === 0x1) {
-        try { handle(c, JSON.parse(frame.payload.toString())); } catch (e) {}
+        try { handle(c, JSON.parse(frame.payload.toString())); } catch (e) { }
       }
       c.buf = c.buf.slice(frame.total);
     }
@@ -50,23 +50,41 @@ function handle(c, m) {
   switch (m.t) {
     case 'state':
       Object.assign(c, { x: +m.x || c.x, y: +m.y || c.y, z: +m.z || 0, hp: +m.hp, alive: !!m.alive, frame: +m.frame || 0, face: m.face || 1, moving: !!m.moving, level: +m.level || 0 });
-      // relay to roommates (not sender)
       for (const o of clients.values())
         if (o !== c && o.room === c.room) send(o.ws, { t: 'peer', id: c.id, x: c.x, y: c.y, z: c.z, hp: c.hp, alive: c.alive, frame: c.frame, face: c.face, moving: c.moving, level: c.level });
       break;
-    case 'monster':   // host broadcasts monster state
+    case 'monster':
       for (const o of clients.values())
         if (o !== c && o.room === c.room) send(o.ws, { t: 'monster', x: m.x, y: m.y, visible: m.visible, frame: m.frame, rage: m.rage, targetId: m.targetId });
       break;
-    case 'level':     // someone cleared the hall — everyone follows
+    case 'hit': // relay a melee/lightning hit: target client decides its own damage
+      for (const o of clients.values())
+        if (o !== c && o.room === c.room && o.id === m.targetId) send(o.ws, { t: 'hit', by: c.id, dmg: m.dmg || 20 });
+      break;
+    case 'level':
       for (const o of clients.values())
         if (o !== c && o.room === c.room) send(o.ws, { t: 'level', level: m.level, seed: m.seed });
       break;
-    case 'room':
-      c.room = (m.room || 'cove').slice(0, 16);
+    case 'room': {
+      c.room = (m.room || 'COVE').toUpperCase().slice(0, 6);
+      c.name = (m.name || 'knight').slice(0, 12);
+      const room = [...clients.values()].filter(o => o.room === c.room);
+      // first joiner = host
+      const hostId = room[0].id;
       broadcastRoom(c.room, { t: 'joined', id: c.id });
-      send(c.ws, { t: 'room', room: c.room, peers: [...clients.values()].filter(o => o.room === c.room && o !== c).map(o => ({ id: o.id, x: o.x, y: o.y, alive: o.alive, level: o.level })) });
+      for (const o of room) {
+        send(o.ws, { t: 'room', room: c.room, host: o.id === hostId, count: room.length,
+          peers: room.filter(q => q !== o).map(q => ({ id: q.id, name: q.name, x: q.x, y: q.y, alive: q.alive })) });
+      }
       break;
+    }
+    case 'start': { // host only: everyone gets same seed + level
+      const room = [...clients.values()].filter(o => o.room === c.room);
+      if (c.id !== room[0].id) break;
+      const seed = 1000 + Math.floor(Math.random() * 90000);
+      for (const o of room) send(o.ws, { t: 'start', level: 0, seed, youAre: o.id });
+      break;
+    }
   }
 }
 function broadcastRoom(room, obj) {
@@ -97,7 +115,7 @@ function sendFrame(socket, op, payload) {
   let header;
   if (len < 126) header = Buffer.from([0x80 | op, len]);
   else { header = Buffer.alloc(4); header[0] = 0x80 | op; header[1] = 126; header.writeUInt16BE(len, 2); }
-  try { socket.write(Buffer.concat([header, payload])); } catch (e) {}
+  try { socket.write(Buffer.concat([header, payload])); } catch (e) { }
 }
 
 server.listen(PORT, () => console.log('chase coop server on :' + PORT));
