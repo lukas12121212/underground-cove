@@ -179,7 +179,7 @@ let hook = null; // {x, y, vx, vy, len, state}
 function fireHook() {
   if (hook) return;
   const a = slashDir; // aims where you last moved/faced
-  hook = { x: me.x, y: me.y - 20, vx: Math.cos(a) * 14, vy: Math.sin(a) * 14, state: 'out', max: 260 };
+  hook = { x: me.x, y: me.y - 20, vx: Math.cos(a) * 14, vy: Math.sin(a) * 14, state: 'out', max: 150 }; // SHORT hook
   sfx(700, 0.08, 'triangle', 0.08);
 }
 function updateHook() {
@@ -197,8 +197,7 @@ function updateHook() {
     const dx = hook.x - me.x, dy = hook.y - me.y, d = Math.hypot(dx, dy);
     if (d < 30) { hook = null; return; }
     me.x += dx / d * 9; me.y += dy / d * 9; // fast zip, ignores slow tiles but not walls
-    if (!blockedAll(me.x, me.y)) { /* ok */ } else { hook = null; }
-    if (!hook) return;
+    if (blockedAll(me.x, me.y)) hook = null;
   } else if (hook.state === 'back') {
     hook.len -= 18;
     if (hook.len <= 0) hook = null;
