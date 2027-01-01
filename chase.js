@@ -378,12 +378,14 @@ function onKeyDown(e) {
   const gameKeys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyE', 'KeyQ', 'KeyK', 'ShiftLeft', 'ShiftRight', 'Enter'];
   if (gameKeys.includes(e.code) || gameKeys.includes(e.key)) e.preventDefault();
   if (uiMode !== 'play') return;
+  // ===== HOME-ROW LAYOUT =====
+  // SPACE = jump (thumb) · F = slice (Zeigefinger) · D = spin slash (Mittelfinger)
+  // S = magic bolt (Ringfinger) · A = hook (kleiner Finger)
   if ((e.code === 'Space' || e.key === ' ') && !e.repeat) jump();
   if ((e.code === 'KeyF' || e.key === 'f') && !e.repeat) slice();
-  if ((e.code === 'KeyE' || e.key === 'e') && !e.repeat) push();
-  if ((e.code === 'KeyQ' || e.key === 'q') && !e.repeat) bolt();
-  if ((e.code === 'KeyR' || e.key === 'r') && !e.repeat) spinSlash();
-  if ((e.code === 'KeyC' || e.key === 'c') && !e.repeat) fireHook();
+  if ((e.code === 'KeyD' || e.key === 'd') && !e.repeat) spinSlash();
+  if ((e.code === 'KeyS' || e.key === 's') && !e.repeat) bolt();
+  if ((e.code === 'KeyA' || e.key === 'a') && !e.repeat) fireHook();
   if ((e.code === 'KeyK' || e.key === 'k') && !e.repeat) { spendSkill(['power', 'haste', 'arcane', 'whirlwind', 'riposte', 'shockwave', 'storm', 'vampiric', 'focus'][me.skillMenu || 0]); me.skillMenu = ((me.skillMenu || 0) + 1) % 9; }
   if (e.code === 'Tab' || e.key === 'Tab') { e.preventDefault(); toggleTree(); }
 }
