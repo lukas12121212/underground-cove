@@ -248,18 +248,36 @@ function jump() {
   sfx(500, 0.1, 'triangle', 0.07);
 }
 
-// ---------- input ----------
-addEventListener('keydown', e => {
-  keys[e.code] = true;
+// ---------- input (hardened: capture phase, e.key fallback, always preventDefault for game keys) ----------
+function onKeyDown(e) {
+  const k = e.code || e.key;
+  keys[k] = true;
+  // alias arrows/keys both ways so either naming works
+  if (e.code === 'ArrowUp' || e.key === 'ArrowUp') keys.ArrowUp = true;
+  if (e.code === 'ArrowDown' || e.key === 'ArrowDown') keys.ArrowDown = true;
+  if (e.code === 'ArrowLeft' || e.key === 'ArrowLeft') keys.ArrowLeft = true;
+  if (e.code === 'ArrowRight' || e.key === 'ArrowRight') keys.ArrowRight = true;
+  const gameKeys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyE', 'KeyQ', 'KeyK', 'ShiftLeft', 'ShiftRight', 'Enter'];
+  if (gameKeys.includes(e.code) || gameKeys.includes(e.key)) e.preventDefault();
   if (uiMode !== 'play') return;
-  if (e.code === 'Space' && !e.repeat) jump();
-  if (e.code === 'KeyF' && !e.repeat) slice();
-  if (e.code === 'KeyE' && !e.repeat) push();
-  if (e.code === 'KeyQ' && !e.repeat) bolt();
-  if (e.code === 'KeyK' && !e.repeat) { spendSkill(['power', 'haste', 'arcane'][me.skillMenu || 0]); me.skillMenu = ((me.skillMenu || 0) + 1) % 3; }
-  e.preventDefault && e.preventDefault();
-});
-addEventListener('keyup', e => keys[e.code] = false);
+  if ((e.code === 'Space' || e.key === ' ') && !e.repeat) jump();
+  if ((e.code === 'KeyF' || e.key === 'f') && !e.repeat) slice();
+  if ((e.code === 'KeyE' || e.key === 'e') && !e.repeat) push();
+  if ((e.code === 'KeyQ' || e.key === 'q') && !e.repeat) bolt();
+  if ((e.code === 'KeyK' || e.key === 'k') && !e.repeat) { spendSkill(['power', 'haste', 'arcane'][me.skillMenu || 0]); me.skillMenu = ((me.skillMenu || 0) + 1) % 3; }
+}
+function onKeyUp(e) {
+  const k = e.code || e.key;
+  keys[k] = false;
+  if (e.code === 'ArrowUp' || e.key === 'ArrowUp') keys.ArrowUp = false;
+  if (e.code === 'ArrowDown' || e.key === 'ArrowDown') keys.ArrowDown = false;
+  if (e.code === 'ArrowLeft' || e.key === 'ArrowLeft') keys.ArrowLeft = false;
+  if (e.code === 'ArrowRight' || e.key === 'ArrowRight') keys.ArrowRight = false;
+}
+window.addEventListener('keydown', onKeyDown, true);   // capture: beats every other listener
+window.addEventListener('keyup', onKeyUp, true);
+document.addEventListener('keydown', onKeyDown, true);
+document.addEventListener('keyup', onKeyUp, true);
 
 // audio
 let AC = null;
