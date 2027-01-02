@@ -559,7 +559,7 @@ function equipItem(bagIdx) {
   me.bag.splice(bagIdx, 1);
   if (old) me.bag.push(old);
   applyEquip();
-  float(me.x, me.y - 40, it.name + ' equipped', RARITY[it.rar].c);
+  float(me.x, me.y - 40, it.name + ' equipped', RARITY[it.rar || 0].c);
   sfx(1200, 0.15, 'triangle', 0.1);
   renderPanels(); // live-update open C/B panels
 }
@@ -592,9 +592,10 @@ function pickupCheck() {
       else {
         // gear -> BAG (equip via C)
         if (me.bag.length >= 24) { float(l.x, l.y, 'BAG FULL!', '#ff5050'); continue; }
-        me.bag.push({ slot: l.slot, icon: l.icon, stat: l.stat, bonus: l.bonus, rar: l.rar, name: l.name });
-        float(l.x, l.y, l.name + ' → bag (B)', RARITY[l.rar].c);
-        sfx(1400, 0.15, 'triangle', 0.09); ring(l.x, l.y - 10, 4, 4, 30, RARITY[l.rar].c, 2);
+        me.bag.push({ slot: l.slot, icon: l.icon, stat: l.stat, bonus: l.bonus, rar: l.rar || 0, name: l.name });
+        const rc = (RARITY[l.rar] || RARITY[0]).c;
+        float(l.x, l.y, l.name + ' → bag (B)', rc);
+        sfx(1400, 0.15, 'triangle', 0.09); ring(l.x, l.y - 10, 4, 4, 30, rc, 2);
         l.dead = true;
       }
     }
@@ -902,7 +903,7 @@ function renderPanels() {
  if (charOpen && cEl) {
    const slotBox = (slot, label, icon) => {
      const it = me.equip[slot];
-     const c = it ? RARITY[it.rar].c : '#3a3a3a';
+     const c = it ? RARITY[it.rar || 0].c : '#3a3a3a';
      return `<div style="border:2px solid ${c};border-radius:10px;width:78px;height:78px;text-align:center;cursor:pointer;background:linear-gradient(180deg,#120c08,#080504);box-shadow:${it ? '0 0 12px ' + c + '55' : 'inset 0 0 8px #000'}"
        onclick="unequipItem('${slot}')" title="${it ? it.name + ' — click to unequip' : label + ' (empty) — click to unequip'}">
        <div style="font-size:24px;margin-top:6px;filter:${it ? 'drop-shadow(0 0 4px ' + c + ')' : 'grayscale(1) opacity(0.3)'}">${it ? it.icon : icon}</div>
@@ -954,9 +955,9 @@ function renderPanels() {
    </div>`;
  }
  if (bagOpen && bEl) {
-   const cells = me.bag.map((it, i) => `<div style="border:2px solid ${RARITY[it.rar].c};border-radius:8px;width:52px;height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;background:#0a0705"
+   const cells = me.bag.map((it, i) => `<div style="border:2px solid ${RARITY[it.rar || 0].c};border-radius:8px;width:52px;height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;background:#0a0705"
      onclick="equipItem(${i})" title="${it.name} +${it.bonus} ${({ atk: 'ATK', hp: 'HP', mana: 'MANA' })[it.stat]} — click to equip">
-     <span style="font-size:20px">${it.icon}</span><span style="font-size:9px;color:${RARITY[it.rar].c}">+${it.bonus}</span></div>`);
+     <span style="font-size:20px">${it.icon}</span><span style="font-size:9px;color:${RARITY[it.rar || 0].c}">+${it.bonus}</span></div>`);
    while (cells.length < 12) cells.push('<div style="border:1px solid #2a2018;border-radius:8px;width:52px;height:52px;background:#060403"></div>');
    bEl.innerHTML = `<div style="position:fixed;top:60px;right:12px;border:2px solid #6a4a2a;border-radius:14px;padding:14px;background:rgba(10,6,5,0.96);width:300px;z-index:8;box-shadow:0 0 40px #000">
      <div style="color:#e8a33d;font-weight:bold">BAG ${me.bag.length}/24 <span style="color:#766;font-size:11px">(B closes)</span></div>
