@@ -49,13 +49,15 @@ server.on('upgrade', (req, socket) => {
 function handle(c, m) {
   switch (m.t) {
     case 'state':
-      Object.assign(c, { x: +m.x || c.x, y: +m.y || c.y, z: +m.z || 0, hp: +m.hp, alive: !!m.alive, frame: +m.frame || 0, face: m.face || 1, moving: !!m.moving, level: +m.level || 0 });
+      Object.assign(c, { x: +m.x || c.x, y: +m.y || c.y, z: +m.z || 0, hp: +m.hp, alive: !!m.alive, frame: +m.frame || 0, face: m.face || 1, moving: !!m.moving, level: +m.level || 0, aim: m.aim || 0, atkT: +m.atkT || 0 });
       for (const o of clients.values())
-        if (o !== c && o.room === c.room) send(o.ws, { t: 'peer', id: c.id, x: c.x, y: c.y, z: c.z, hp: c.hp, alive: c.alive, frame: c.frame, face: c.face, moving: c.moving, level: c.level });
+        if (o !== c && o.room === c.room) send(o.ws, { t: 'state', id: c.id, x: c.x, y: c.y, hp: c.hp, alive: c.alive, face: c.face, moving: c.moving, aim: c.aim, atkT: c.atkT });
       break;
-    case 'monster':
+    case 'boss': // relay boss state (host simulates, others render)
       for (const o of clients.values())
-        if (o !== c && o.room === c.room) send(o.ws, { t: 'monster', x: m.x, y: m.y, visible: m.visible, frame: m.frame, rage: m.rage, targetId: m.targetId });
+        if (o !== c && o.room === c.room) send(o.ws, { t: 'boss', x: m.x, y: m.y, hp: m.hp, aggro: m.aggro, awake: m.awake, frame: m.frame });
+      break;
+    case 'ping': // heartbeat — keep the Render connection warm
       break;
     case 'hit': // relay a melee/lightning hit: target client decides its own damage
       for (const o of clients.values())
