@@ -1316,8 +1316,16 @@ function draw() {
   const x0 = Math.floor(camX / TS), y0 = Math.floor(camY / TS);
   // ---- floor & walls ----
   for (let y = y0; y <= y0 + H / TS + 1; y++) for (let x = x0; x <= x0 + W / TS + 1; x++) {
-    const t = map[y]?.[x]; if (t === undefined) continue;
+    const t = map[y]?.[x];
     const px = x * TS - camX, py = y * TS - camY;
+    if (t === undefined) {
+      // beyond the map edge — solid dark rock instead of empty black void
+      const h = (x * 73856093) ^ (y * 19349663);
+      ctx.fillStyle = '#0d0a10'; ctx.fillRect(px, py, TS, TS);
+      ctx.fillStyle = 'rgba(0,0,0,0.4)';
+      ctx.fillRect(px + (h & 15), py + 10 + ((h >> 4) & 9), 20, 3);
+      continue;
+    }
     if (t === 1) {
       // WALL — 0x72 autotiling: the row ABOVE floor shows the wall FACE
       // (wall_mid with top cap), rows deep in the mass show the dark TOP.
@@ -1339,6 +1347,20 @@ function draw() {
         if (belowIsFloor) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(px, py + TS, TS, 6); }
       } else {
         ctx.fillStyle = '#12101a'; ctx.fillRect(px, py, TS, TS);
+      }
+      if (!belowIsFloor) {
+        // BEAUTY: interior wall mass was flat black — give it depth:
+        // darken toward the top (ambient occlusion) + faint brick seams
+        // (deterministic per tile, no flicker)
+        const g = ctx.createLinearGradient(0, py, 0, py + TS);
+        g.addColorStop(0, 'rgba(30,20,26,0.55)'); g.addColorStop(1, 'rgba(46,30,22,0.18)');
+        ctx.fillStyle = g; ctx.fillRect(px, py, TS, TS);
+        const h = (x * 73856093) ^ (y * 19349663); // cheap tile hash
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.fillRect(px + (h & 15), py + 12 + ((h >> 4) & 7), 18, 2);
+        ctx.fillRect(px + 4 + ((h >> 8) & 11), py + 27, 16, 2);
+        ctx.fillStyle = 'rgba(120,90,60,0.05)';
+        ctx.fillRect(px + ((h >> 3) & 12), py + 6 + ((h >> 6) & 9), 14, 3);
       }
     } else if (t === 5) {
       // STAIRS DOWN — glowing descent
@@ -1646,8 +1668,9 @@ function drawAbilityBar() {
     // ready glow
     const cd = a.cd(), ready = cd <= 0 && me.mana >= a.mana;
     if (ready) { ctx.strokeStyle = 'rgba(232,163,61,0.55)'; ctx.lineWidth = 1; ctx.strokeRect(x - 1, by - 1, slot + 2, slot + 2); }
-    // icon — drawn vector art, not emoji
-    drawIcon(a.drawIcon, x + slot / 2, by + slot / 2 - 3, 22);
+    // icon — drawn vector art, not emoji (shifted down so the corner
+    // label no longer overlaps the artwork)
+    drawIcon(a.drawIcon, x + slot / 2, by + slot / 2 + 1, 22);
     ctx.textAlign = 'center';
     // cooldown sweep (dark overlay shrinking upward)
     if (cd > 0) {
@@ -1662,8 +1685,13 @@ function drawAbilityBar() {
     }
     // keybind label — only when NOT on cooldown (cooldown count takes the corner)
     if (cd <= 0) {
-      ctx.fillStyle = '#a08a6a'; ctx.font = 'bold 10px Consolas';
-      ctx.fillText(a.hint || a.key, x + slot - 8, by + 11);
+      // label tucked into the top-right corner, out of the icon's way
+      ctx.textAlign = 'right';
+      ctx.fillStyle = 'rgba(8,5,4,0.9)';
+      ctx.fillRect(x + slot - 34, by + 2, 32, 13);
+      ctx.fillStyle = '#a08a6a'; ctx.font = 'bold 9px Consolas';
+      ctx.fillText(a.hint || a.key, x + slot - 4, by + 12);
+      ctx.textAlign = 'center';
     }
     ctx.textAlign = 'left';
   });
