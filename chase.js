@@ -50,6 +50,13 @@ let SERVER_WS = CANDIDATE_WS[0], SERVER_HTTP = (window.COVE_SERVER_HTTP || SERVE
 // ONE design only: the purple sword knight (hero-* set). No mixing.
 const SPR = {};
 const FILES = [
+  // NEW hero sprite set (dark hooded knight, consistent generated look) —
+  // replaces the old mismatched hero-* frames everywhere below
+  'hero-new-run-1.png', 'hero-new-run-2.png', 'hero-new-run-3.png', 'hero-new-run-4.png',
+  'hero-new-idle-1.png', 'hero-new-idle-2.png', 'hero-new-idle-3.png', 'hero-new-idle-4.png',
+  'hero-new-attack-1.png', 'hero-new-attack-2.png', 'hero-new-attack-3.png', 'hero-new-attack-4.png', 'hero-new-attack-5.png',
+  'hero-new-run-up-1.png', 'hero-new-run-up-2.png', 'hero-new-run-up-3.png', 'hero-new-run-up-4.png',
+  'hero-new-run-down-1.png', 'hero-new-run-down-2.png', 'hero-new-run-down-3.png', 'hero-new-run-down-4.png',
   'hero-idle-1.png', 'hero-idle-2.png', 'hero-idle-3.png', 'hero-idle-4.png',
   'hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png',
   'hero-attack-1.png', 'hero-attack-2.png', 'hero-attack-3.png', 'hero-attack-4.png', 'hero-attack-5.png',
@@ -1733,15 +1740,15 @@ function drawPlayer(p, isMe) {
   // ONE design: the sword knight. side-view frames, flipped by facing.
   // (vert is kept for compat but every state uses the same set — no mixing)
   let files;
-  if (p.atkT > 0) files = ['hero-attack-1.png', 'hero-attack-2.png', 'hero-attack-3.png', 'hero-attack-4.png', 'hero-attack-5.png'];
+  if (p.atkT > 0) files = ['hero-new-attack-1.png', 'hero-new-attack-2.png', 'hero-new-attack-3.png', 'hero-new-attack-4.png', 'hero-new-attack-5.png'];
   else if (p.moving) {
     // directional walking: front frames walking down, back frames walking up,
     // side frames (flipped by facing) walking left/right — one knight, 3 views
-    if (p.vert === 'front') files = ['hero-run-down-1.png', 'hero-run-down-2.png', 'hero-run-down-3.png', 'hero-run-down-4.png', 'hero-run-down-5.png', 'hero-run-down-6.png'];
-    else if (p.vert === 'back') files = ['hero-run-up-1.png', 'hero-run-up-2.png', 'hero-run-up-3.png', 'hero-run-up-4.png', 'hero-run-up-5.png', 'hero-run-up-6.png'];
-    else files = ['hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png'];
-  } else files = p.vert === 'front' ? ['hero-walk-down-1.png', 'hero-walk-down-2.png', 'hero-walk-down-3.png', 'hero-walk-down-4.png'] : p.vert === 'back' ? ['hero-walk-up-1.png', 'hero-walk-up-2.png', 'hero-walk-up-3.png', 'hero-walk-up-4.png'] : ['hero-idle-1.png', 'hero-idle-2.png', 'hero-idle-3.png', 'hero-idle-4.png'];
-  const im = SPR[files[(p.ft || 0) % files.length]] || SPR['hero-idle-1.png'];
+    if (p.vert === 'front') files = ['hero-new-run-down-1.png', 'hero-new-run-down-2.png', 'hero-new-run-down-3.png', 'hero-new-run-down-4.png'];
+    else if (p.vert === 'back') files = ['hero-new-run-up-1.png', 'hero-new-run-up-2.png', 'hero-new-run-up-3.png', 'hero-new-run-up-4.png'];
+    else files = ['hero-new-run-1.png', 'hero-new-run-2.png', 'hero-new-run-3.png', 'hero-new-run-4.png'];
+  } else files = p.vert === 'front' ? ['hero-new-run-down-1.png', 'hero-new-run-down-2.png', 'hero-new-run-down-3.png', 'hero-new-run-down-4.png'] : p.vert === 'back' ? ['hero-new-run-up-1.png', 'hero-new-run-up-2.png', 'hero-new-run-up-3.png', 'hero-new-run-up-4.png'] : ['hero-new-idle-1.png', 'hero-new-idle-2.png', 'hero-new-idle-3.png', 'hero-new-idle-4.png'];
+  const im = SPR[files[(p.ft || 0) % files.length]] || SPR['hero-new-idle-1.png'];
   // ANCHOR SIZE: generated sheets have uneven frame crops — every frame of a
   // set is drawn with the FIRST frame's dimensions, centered. Otherwise the
   // knight's width jumps frame-to-frame (looks like two knights flickering).
