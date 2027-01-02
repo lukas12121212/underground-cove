@@ -538,15 +538,15 @@ const ITEMS = [
 ];
 function rollLoot(x, y, level) {
   const r = R();
-  if (r < 0.55) { loot.push({ kind: 'gold', x, y, amount: 5 + Math.floor(R() * 12) * (1 + level) }); return; }
-  if (r < 0.7) { loot.push({ kind: 'potion', x, y }); return; }
+  if (r < 0.55) { loot.push({ kind: 'gold', x, y, dropT: performance.now(), amount: 5 + Math.floor(R() * 12) * (1 + level) }); return; }
+  if (r < 0.7) { loot.push({ kind: 'potion', x, y, dropT: performance.now() }); return; }
   // gear!
   const rar = R() < 0.04 ? 3 : R() < 0.16 ? 2 : R() < 0.45 ? 1 : 0;
   const it = ITEMS[Math.floor(R() * ITEMS.length)];
   const stat = it.stat; // each slot has its natural stat (weapon/gloves=ATK, armor/helm/belt/boots/shoulders=HP, amulet/ring=MANA)
   const bonus = Math.ceil(rar * 4 + (1 + Math.floor(R() * (2 + level * 2))) * (stat === 'atk' ? 3 : stat === 'hp' ? 4 : 2));
   loot.push({
-    kind: 'gear', x, y, rar, slot: it.slot, icon: it.icon, stat, bonus,
+    kind: 'gear', x, y, rar, slot: it.slot, icon: it.icon, stat, bonus, dropT: performance.now(),
     name: RARITY[rar].name.toUpperCase() + ' ' + it.text
   });
 }
@@ -648,7 +648,7 @@ function damageEnemy(e, dmg, color, crit) {
     // CULT FRAGMENTS — imp/necromancer kills drop quest fragments
     if (e.dropsFragment) {
       const n = e.kind === 'necromancer' ? 2 : 1;
-      for (let i = 0; i < n; i++) loot.push({ kind: 'fragment', x: e.x + (R() - .5) * 20, y: e.y + (R() - .5) * 20 });
+      for (let i = 0; i < n; i++) loot.push({ kind: 'fragment', x: e.x + (R() - .5) * 20, y: e.y + (R() - .5) * 20, dropT: performance.now() });
     }
     rollLoot(e.x, e.y, game.level);
     // TREE: bloodlust — kills in a combo chain give extra xp
@@ -802,7 +802,7 @@ function killBoss() {
   sfx(60, 1.0, 'sawtooth', 0.25); sfx(1200, 0.5, 'triangle', 0.15);
   grantXp(120 + game.level * 80);
   say(monster.name + ' FALLS! Stairs revealed — step on ▼', 3600);
-  for (let i = 0; i < 6; i++) rollLoot(monster.x + (R() - .5) * 80, monster.y + (R() - .5) * 80, game.level);
+  for (let i = 0; i < 3; i++) rollLoot(monster.x + (R() - .5) * 80, monster.y + (R() - .5) * 80, game.level);
   monster.x = -9999; monster.y = -9999;
 }
 function grantXp(n) {
@@ -1092,11 +1092,13 @@ function update() {
   if (me.comboT <= 0) me.comboStep = 0;
   me.mana = Math.min(me.maxmana, me.mana + 0.06); // mana regen
 
-  // aim: mouse angle from the player — the knight FACES his aim
+  // aim: mouse angle from the player (used for ATTACK direction)
   const aimMdx = mouseSX - (me.x - camX), aimMdy = mouseSY - (me.y - 24 - camY);
   if (Math.abs(aimMdx) > 4 || Math.abs(aimMdy) > 4) aimAngle = Math.atan2(aimMdy, aimMdx);
   me.aim = aimAngle;
-  me.face = Math.cos(aimAngle) >= 0 ? 1 : -1; // right half = face right, left half = face left
+  // face follows MOVEMENT first (Diablo style: run right = face right);
+  // the mouse only sets facing when you ATTACK (in attack())
+  // (set in the movement block below)
 
   // movement: WASD/arrows, or click-to-move toward the mouse
   if (me.alive) {
@@ -1142,8 +1144,8 @@ function update() {
         if (bodyFree(me.x, ny)) me.y = ny;
       }
       if (!me.dashT) for (const e of enemies) e.dashHit = false;
-      // facing is driven by the AIM (mouse), not the walk direction —
-      // so the knight always turns toward where you point
+      // face follows the direction you RUN (Diablo style); mouse only aims attacks
+      if (dx) me.face = dx > 0 ? 1 : -1;
       me.vert = Math.abs(dy) > Math.abs(dx) ? (dy < 0 ? 'back' : 'front') : 'side';
       me.ft++; if (me.ft % 6 === 0) me.frame = (me.frame + 1) % 6;
     }
@@ -1421,17 +1423,23 @@ function draw() {
     if (l.kind === 'gold') { ctx.fillStyle = '#ffd75a'; ctx.shadowColor = '#ffd75a'; ctx.shadowBlur = 6; ctx.beginPath(); ctx.arc(px, py + bob, 4, 0, 6.29); ctx.fill(); ctx.shadowBlur = 0; }
     else if (l.kind === 'potion') { ctx.fillStyle = '#ff6b8a'; ctx.shadowColor = '#ff6b8a'; ctx.shadowBlur = 6; ctx.fillRect(px - 3, py - 6 + bob, 6, 10); ctx.shadowBlur = 0; }
     else if (l.kind === 'fragment') { // cult fragment: purple soul shard
-      ctx.fillStyle = '#c05aff'; ctx.shadowColor = '#c05aff'; ctx.shadowBlur = 9;
+      // PERF: shadowBlur only in the first 3s after drop (it's expensive)
+      const fresh = performance.now() - (l.dropT || 0) < 3000;
+      ctx.fillStyle = '#c05aff';
+      if (fresh) { ctx.shadowColor = '#c05aff'; ctx.shadowBlur = 9; }
       ctx.save(); ctx.translate(px, py + bob); ctx.rotate(performance.now() / 400);
       ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(5, 0); ctx.lineTo(0, 7); ctx.lineTo(-5, 0); ctx.closePath(); ctx.fill();
       ctx.restore();
       ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(px - 1, py - 3 + bob, 2, 4); ctx.shadowBlur = 0;
     }
-    else { // gear: glowing diamond in its rarity color
+    else { // gear: glowing diamond in its rarity color (glow only while fresh)
       const rr = RARITY[l.rar] || RARITY[0];
       const c = rr.c;
+      const fresh = performance.now() - (l.dropT || 0) < 3000;
       ctx.save(); ctx.translate(px, py + bob); ctx.rotate(Math.PI / 4);
-      ctx.fillStyle = c; ctx.shadowColor = c; ctx.shadowBlur = 10; ctx.fillRect(-5, -5, 10, 10); ctx.restore();
+      ctx.fillStyle = c;
+      if (fresh) { ctx.shadowColor = c; ctx.shadowBlur = 10; }
+      ctx.fillRect(-5, -5, 10, 10); ctx.restore();
       if (l.rar >= 2) { ctx.fillStyle = c; ctx.font = 'bold 10px Consolas'; ctx.textAlign = 'center'; ctx.fillText(l.name, px, py - 14 + bob); ctx.textAlign = 'left'; }
     }
   }
@@ -1733,8 +1741,13 @@ function drawPlayer(p, isMe) {
         ctx.stroke();
       }
     }
-    // flip only the SIDE view — front/back views face the camera and must not mirror
-    if (p.face < 0 && p.vert === 'side') { ctx.translate(px, 0); ctx.scale(-1, 1); ctx.translate(-px, 0); }
+    // flip the SIDE view around the sprite's own center — front/back views
+    // face the camera and must not mirror. Flip AFTER positioning: the mirror
+    // pivots on the drawn sprite center, not the world point, so the knight
+    // does not visually jump sideways when he turns around.
+    if (p.face < 0 && p.vert === 'side') {
+      ctx.translate(dx + ox + w / 2, 0); ctx.scale(-1, 1); ctx.translate(-(dx + ox + w / 2), 0);
+    }
     ctx.drawImage(im, dx + ox, py - H0, w, H0);
     ctx.restore();
   }
