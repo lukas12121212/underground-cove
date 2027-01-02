@@ -689,32 +689,70 @@ function spendSkill(which) {
   const names = { might: 'MIGHT', celerity: 'CELERITY', sorcery: 'SORCERY', cleave: 'CLEAVE', bloodlust: 'BLOODLUST', shadowstep: 'SHADOWSTEP', tempest: 'TEMPEST', siphon: 'SIPHON', ward: 'WARD' };
   say(names[which] + ' → ' + (me.tree[which] || me.sk[which]), 1800);
   sfx(700, 0.12, 'triangle', 0.1);
+  if (treeOpen) renderTree(); // live-update the + buttons and pips
 }
 let treeOpen = false;
+// SKILL TREE — 3 branches, clickable nodes with + buttons. No more K-cycling.
+const SKILL_TREE = [
+  // WAR branch (might line)
+  { id: 'might', name: 'MIGHT', branch: 'WAR', tier: 0, max: 3, req: null, desc: '+9 dmg, +4 reach, +5% crit per level' },
+  { id: 'cleave', name: 'CLEAVE', branch: 'WAR', tier: 1, max: 3, req: 'might', desc: 'finisher hits ALL around (wide arc)' },
+  { id: 'bloodlust', name: 'BLOODLUST', branch: 'WAR', tier: 2, max: 3, req: 'cleave', desc: 'combo kills give +6 XP per level' },
+  { id: 'siphon', name: 'SIPHON', branch: 'WAR', tier: 2, max: 3, req: 'cleave', desc: 'heal +1.5 HP per sword hit, per level' },
+  // SPEED branch (celerity line)
+  { id: 'celerity', name: 'CELERITY', branch: 'SPEED', tier: 0, max: 3, req: null, desc: '-cooldowns, +6% move speed per level' },
+  { id: 'shadowstep', name: 'SHADOWSTEP', branch: 'SPEED', tier: 1, max: 3, req: 'celerity', desc: 'dash damages enemies you pass through' },
+  { id: 'riposte', name: 'RIPOSTE', branch: 'SPEED', tier: 2, max: 3, req: 'shadowstep', desc: '+8% counter-attack chance per level' },
+  // ARCANE branch (sorcery line)
+  { id: 'sorcery', name: 'SORCERY', branch: 'ARCANE', tier: 0, max: 3, req: null, desc: '+14 nova dmg, -nova cooldown per level' },
+  { id: 'tempest', name: 'TEMPEST', branch: 'ARCANE', tier: 1, max: 3, req: 'sorcery', desc: 'nova hits +25% per level' },
+  { id: 'ward', name: 'WARD', branch: 'ARCANE', tier: 2, max: 3, req: 'tempest', desc: '-8% incoming damage per level' }
+];
+function skillUnlocked(node) {
+  if (!node.req) return true;
+  // prereq: core skill at rank II, or any advanced prereq at rank 1+
+  return (me.sk[node.req] || 0) >= 2 || (me.tree[node.req] || 0) >= 1;
+}
+function skillRank(id) { return me.tree[id] !== undefined ? (me.tree[id] || 0) : (me.sk[id] || 0); }
 function toggleTree() {
   treeOpen = !treeOpen;
+  renderTree();
+}
+function renderTree() {
   const el = document.getElementById('tree');
   if (!el) return;
   if (!treeOpen) { el.style.display = 'none'; return; }
-  const B = me.sk, A = me.tree;
-  const node = (name, lvl, max, req, desc) => `<div style="border:1px solid ${lvl >= max ? '#e8a33d' : '#453'};border-radius:8px;padding:6px 10px;margin:4px;background:#140d0c">
-    <b style="color:${lvl > 0 ? '#ffd27a' : '#8a7a6a'}">${name} ${lvl}/${max}</b>
-    <div style="color:#766;font-size:11px">${req ? 'needs ' + req + ' II · ' : ''}${desc}</div></div>`;
   el.style.display = 'block';
-  el.innerHTML = `<div style="position:fixed;top:60px;right:12px;border:2px solid #6a4a2a;border-radius:14px;padding:14px;background:rgba(10,6,5,0.95);width:300px;z-index:7;box-shadow:0 0 40px #000">
-    <div style="color:#e8a33d;font-weight:bold">SKILL TREE — ${me.skillPts} pt(s) <span style="color:#766">(TAB closes · K cycles)</span></div>
-    <div style="color:#866;font-size:11px;margin:6px 0">— CORE —</div>
-    ${node('MIGHT', B.might, 3, null, '+9 dmg, +4 reach, +5% crit per level')}
-    ${node('CELERITY', B.celerity, 3, null, '-attack cooldown, +dash per level')}
-    ${node('SORCERY', B.sorcery, 3, null, '+14 nova dmg, -nova cooldown')}
-    <div style="color:#866;font-size:11px;margin:6px 0">— ADVANCED (need core II) —</div>
-    ${node('CLEAVE', A.cleave || 0, 3, 'MIGHT', 'finisher hits ALL around (wide arc)')}
-    ${node('BLOODLUST', A.bloodlust || 0, 3, 'MIGHT', 'combo kills give +6 XP/lvl')}
-    ${node('SHADOWSTEP', A.shadowstep || 0, 3, 'CELERITY', 'dash damages what you pass')}
-    ${node('TEMPEST', A.tempest || 0, 3, 'SORCERY', 'nova hits +25%/lvl')}
-    ${node('SIPHON', A.siphon || 0, 3, 'MIGHT', 'heal +1.5/lvl per sword hit')}
-    ${node('WARD', A.ward || 0, 3, 'SORCERY', '-8% incoming damage per lvl')}
- </div>`;
+  const branches = ['WAR', 'SPEED', 'ARCANE'];
+  const bColor = { WAR: '#ff7a4a', SPEED: '#7ab0e0', ARCANE: '#b07aff' };
+  let html = `<div style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);border:2px solid #6a4a2a;border-radius:16px;padding:18px;background:linear-gradient(160deg,rgba(14,9,6,0.97),rgba(6,4,3,0.97));width:660px;z-index:9;box-shadow:0 0 60px #000, inset 0 0 40px rgba(120,70,20,0.06)">
+    <div style="color:#e8a33d;font-weight:bold;letter-spacing:3px;text-align:center;font-size:16px">✦ SKILL TREE ✦</div>
+    <div style="color:#9ab;text-align:center;font-size:12px;margin:4px 0 12px">Skill points: <b style="color:#8f8;font-size:14px">${me.skillPts}</b> — click + to spend · TAB closes</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px">`;
+  for (const br of branches) {
+    const nodes = SKILL_TREE.filter(n => n.branch === br);
+    const col = bColor[br];
+    html += `<div><div style="text-align:center;color:${col};font-weight:bold;letter-spacing:2px;border-bottom:1px solid ${col}44;padding-bottom:4px;margin-bottom:10px">${br}</div>`;
+    for (const n of nodes) {
+      const rank = skillRank(n.id);
+      const unlocked = skillUnlocked(n);
+      const maxed = rank >= n.max;
+      const canBuy = unlocked && !maxed && me.skillPts > 0;
+      const pips = Array.from({ length: n.max }, (_, i) => i < rank ? '◆' : '◇').join('');
+      html += `<div style="border:1px solid ${rank > 0 ? col : '#3a2a20'};border-radius:10px;padding:7px 9px;margin-bottom:${n.tier < 2 ? '16px' : '0'};background:#0a0605;opacity:${unlocked ? 1 : 0.45}">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <b style="color:${rank > 0 ? col : unlocked ? '#9a8a7a' : '#554a40'};font-size:12px">${n.name}</b>
+          ${canBuy ? `<button onclick="spendSkill('${n.id}')" style="font-family:inherit;background:${col}33;color:${col};border:1px solid ${col};border-radius:6px;width:22px;height:22px;font-weight:bold;cursor:pointer;padding:0;line-height:1">+</button>` : maxed ? '<span style="color:#e8a33d;font-size:10px">MAX</span>' : ''}
+        </div>
+        <div style="color:${col};font-size:11px;letter-spacing:1px">${pips} <span style="color:#665">${rank}/${n.max}</span></div>
+        <div style="color:#8a7a6a;font-size:10px;margin-top:2px">${n.desc}</div>
+        ${!unlocked ? `<div style="color:#744;font-size:9px;margin-top:2px">requires ${SKILL_TREE.find(x => x.id === n.req).name} II</div>` : ''}
+      </div>`;
+    }
+    html += '</div>';
+  }
+  html += '</div></div>';
+  el.innerHTML = html;
 }
 
 // ============================================================
@@ -811,7 +849,7 @@ function onKeyDown(e) {
   if ((e.code === 'Space' || e.key === ' ') && !e.repeat) drinkPotion();
   if ((e.code === 'KeyE' || e.key === 'e') && !e.repeat) grannyInteract();
   if ((e.code === 'KeyM' || e.key === 'm') && !e.repeat) coveMusicToggle();
-  if ((e.code === 'KeyK' || e.key === 'k') && !e.repeat) { spendSkill(['might', 'celerity', 'sorcery', 'cleave', 'bloodlust', 'shadowstep', 'tempest', 'siphon', 'ward'][me.skillMenu || 0]); me.skillMenu = ((me.skillMenu || 0) + 1) % 9; }
+  if ((e.code === 'KeyK' || e.key === 'k') && !e.repeat) toggleTree(); // K also opens the tree
   if (e.code === 'Tab' || e.key === 'Tab') { e.preventDefault(); toggleTree(); return; }
   if ((e.code === 'KeyC' || e.key === 'c') && !e.repeat) toggleChar();
   if ((e.code === 'KeyB' || e.key === 'b') && !e.repeat) toggleBag();
@@ -1123,10 +1161,22 @@ function draw() {
     const t = map[y]?.[x]; if (t === undefined) continue;
     const px = x * TS - camX, py = y * TS - camY;
     if (t === 1) {
-      // WALL — near-black, clearly raised, top edge catches a sliver of light
-      ctx.fillStyle = '#050308'; ctx.fillRect(px, py, TS, TS);
-      ctx.fillStyle = '#241a30'; ctx.fillRect(px, py, TS, 4);
-      ctx.fillStyle = '#0a0712'; ctx.fillRect(px, py + TS - 2, TS, 2);
+      // WALL — stone blocks: dark face + brick pattern + lit top lip
+      const h = (x * 2654435761 ^ y * 40503) & 7;
+      const v = 0.8 + (h / 7) * 0.4;
+      const base = 22 * v | 0, g2 = 18 * v | 0, b = 30 * v | 0;
+      ctx.fillStyle = `rgb(${base},${g2},${b})`; ctx.fillRect(px, py, TS, TS);
+      // brick mortar lines: two rows, offset half-brick
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(px, py + TS / 2 + 0.5); ctx.lineTo(px + TS, py + TS / 2 + 0.5);
+      const off = (y & 1) ? TS / 2 : 0;
+      ctx.moveTo(px + ((off + TS / 2) % TS) + 0.5, py); ctx.lineTo(px + ((off + TS / 2) % TS) + 0.5, py + TS / 2);
+      ctx.moveTo(px + (off ? TS / 4 + 0.5 : TS * 0.75 + 0.5), py + TS / 2); ctx.lineTo(px + (off ? TS / 4 + 0.5 : TS * 0.75 + 0.5), py + TS);
+      ctx.stroke();
+      // lit top edge (torchlight catches it) + dark bottom
+      ctx.fillStyle = 'rgba(160,120,90,0.22)'; ctx.fillRect(px, py, TS, 3);
+      ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(px, py + TS - 3, TS, 3);
     } else if (t === 5) {
       // STAIRS DOWN — glowing descent
       const pul = 0.6 + Math.sin(performance.now() / 300) * 0.25;
@@ -1140,16 +1190,22 @@ function draw() {
       for (let s = 0; s < 3; s++) { ctx.fillStyle = `rgba(140,200,255,${pul * (0.9 - s * 0.25)})`; ctx.fillRect(px + 4 + s * 5, py + 8 + s * 9, TS - 8 - s * 10, 6); }
       ctx.fillStyle = '#8ac8ff'; ctx.font = 'bold 11px Consolas'; ctx.fillText('▲', px + TS / 2 - 4, py + TS - 4);
     } else {
-      // floor: dark stone slabs
-      // FLOOR — warm worn stone slabs, clearly walkable
-      ctx.fillStyle = ((x + y) & 1) ? '#3a2e24' : '#332821'; ctx.fillRect(px, py, TS, TS);
-      ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(px, py, TS, 2);
-      ctx.strokeStyle = 'rgba(0,0,0,0.28)'; ctx.lineWidth = 1;
-      ctx.strokeRect(px + 0.5, py + 0.5, TS - 1, TS - 1);
+      // FLOOR — textured stone: base + per-tile variation + bevel edges
+      // deterministic pseudo-variation from tile coords (no per-frame flicker)
+      const h = (x * 73856093 ^ y * 19349663) & 15;
+      const shade = 0.85 + (h / 15) * 0.3;
+      const base = 46 * shade | 0, g2 = 36 * shade | 0, b = 27 * shade | 0;
+      ctx.fillStyle = `rgb(${base},${g2},${b})`; ctx.fillRect(px, py, TS, TS);
+      // slab highlight top-left, shadow bottom-right (beveled stone)
+      ctx.fillStyle = 'rgba(255,225,180,0.06)'; ctx.fillRect(px, py, TS, 2); ctx.fillRect(px, py, 2, TS);
+      ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fillRect(px, py + TS - 2, TS, 2); ctx.fillRect(px + TS - 2, py, 2, TS);
+      // occasional pebble speckle
+      if (h === 3 || h === 11) { ctx.fillStyle = 'rgba(0,0,0,0.15)'; ctx.fillRect(px + 8 + (h & 7), py + 14 + (h & 5), 3, 2); }
       if (t === 2) { // rubble / bones
-        ctx.fillStyle = '#3a3340';
+        ctx.fillStyle = '#4a4448';
         ctx.fillRect(px + 8, py + 12, 8, 4); ctx.fillRect(px + 22, py + 24, 10, 3);
-        ctx.fillStyle = '#4a4048'; ctx.fillRect(px + 16, py + 16, 5, 5);
+        ctx.fillStyle = '#5a5458'; ctx.fillRect(px + 16, py + 16, 5, 5);
+        ctx.fillStyle = '#6a6458'; ctx.fillRect(px + 12, py + 26, 4, 3); // a bone
       }
     }
     // decals sit on the floor layer (cracks / old blood)
@@ -1305,12 +1361,12 @@ function draw() {
   // warm light, deep blue-black darkness beyond. Diablo vibe.
   // ==========================================================
   const lx = me.x - camX, ly = me.y - 24 - camY;
-  const lightR = 480 + Math.sin(performance.now() / 180) * 10 + game.danger * -30;
-  const g = ctx.createRadialGradient(lx, ly, lightR * 0.25, lx, ly, lightR);
-  g.addColorStop(0, 'rgba(255,190,110,0.08)');
+  const lightR = 520 + Math.sin(performance.now() / 180) * 10 + game.danger * -30;
+  const g = ctx.createRadialGradient(lx, ly, lightR * 0.3, lx, ly, lightR);
+  g.addColorStop(0, 'rgba(255,190,110,0.07)');
   g.addColorStop(0.7, 'rgba(0,0,0,0)');
-  g.addColorStop(0.92, 'rgba(2,2,6,0.28)');
-  g.addColorStop(1, 'rgba(2,2,6,0.6)');
+  g.addColorStop(0.92, 'rgba(2,2,6,0.22)');
+  g.addColorStop(1, 'rgba(2,2,6,0.5)');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   // peer torches too
   for (const p of net.peers.values()) {
@@ -1323,8 +1379,8 @@ function draw() {
   // danger red wash
   if (game.danger > 0.3) { ctx.fillStyle = `rgba(120,0,0,${game.danger * 0.2})`; ctx.fillRect(0, 0, W, H); }
   // vignette + trauma shake overlay
-  const vig = ctx.createRadialGradient(W / 2, H / 2, H * 0.45, W / 2, H / 2, H * 0.95);
-  vig.addColorStop(0, 'rgba(0,0,0,0)'); vig.addColorStop(1, 'rgba(0,0,0,0.45)');
+  const vig = ctx.createRadialGradient(W / 2, H / 2, H * 0.5, W / 2, H / 2, H);
+  vig.addColorStop(0, 'rgba(0,0,0,0)'); vig.addColorStop(1, 'rgba(0,0,0,0.4)');
   ctx.fillStyle = vig; ctx.fillRect(0, 0, W, H);
   if (trauma > 0.05) { ctx.fillStyle = `rgba(80,0,0,${trauma * 0.15})`; ctx.fillRect(0, 0, W, H); }
   // dust motes — only near the hero's torchlight, subtle
@@ -1343,11 +1399,46 @@ function draw() {
 // sweep, mana requirement tint, and ready-flash
 // ============================================================
 const ABILITIES = [
-  { key: '1', icon: '⚔', name: 'STRIKE', cd: () => me.atkCd, cdMax: () => 18, mana: 0, use: attack },
-  { key: '2', icon: '💨', name: 'DASH', cd: () => me.dashCd, cdMax: () => 90, mana: 0, use: dash },
-  { key: '3', icon: '✨', name: 'NOVA', cd: () => me.novaCd, cdMax: () => 240, mana: 20, use: nova },
-  { key: '4', icon: '🪝', name: 'HOOK', hint: 'RMB', cd: () => me.hookCd, cdMax: () => 70, mana: 0, use: fireHook }
+  { key: '1', icon: null, drawIcon: 'sword', name: 'STRIKE', cd: () => me.atkCd, cdMax: () => 18, mana: 0, use: attack },
+  { key: '2', icon: null, drawIcon: 'boot', name: 'DASH', cd: () => me.dashCd, cdMax: () => 90, mana: 0, use: dash },
+  { key: '3', icon: null, drawIcon: 'nova', name: 'NOVA', cd: () => me.novaCd, cdMax: () => 240, mana: 20, use: nova },
+  { key: '4', icon: null, drawIcon: 'hook', hint: 'RMB', name: 'HOOK', cd: () => me.hookCd, cdMax: () => 70, mana: 0, use: fireHook }
 ];
+// drawn vector icons — no emoji, consistent style with the game
+function drawIcon(name, x, y, s) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s / 24, s / 24); ctx.lineJoin = 'round';
+  if (name === 'sword') {
+    ctx.strokeStyle = '#cfd6e0'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(-8, 8); ctx.lineTo(7, -7); ctx.stroke();
+    ctx.strokeStyle = '#8a5a2a'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(-6, 2); ctx.lineTo(-1, 7); ctx.moveTo(-8, 8); ctx.lineTo(-10, 10); ctx.stroke();
+    ctx.fillStyle = '#ffd27a'; ctx.fillRect(-3, 0, 7, 2.5);
+  } else if (name === 'boot') {
+    // winged sandal — angled so it reads as a boot, not an L
+    ctx.fillStyle = '#7ab0e0';
+    ctx.beginPath();
+    ctx.moveTo(-7, -9); ctx.lineTo(-1, -9); ctx.lineTo(-1, 1); // shin
+    ctx.lineTo(7, 4); ctx.lineTo(7, 9); ctx.lineTo(-7, 9); // foot
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#cfe6ff'; ctx.fillRect(-7, 7, 14, 2); // sole
+    // wing strokes
+    ctx.strokeStyle = '#eaf4ff'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(-1, -6); ctx.lineTo(3, -8); ctx.moveTo(-1, -3); ctx.lineTo(4, -5); ctx.stroke();
+  } else if (name === 'nova') {
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4, r1 = 3 + (i % 2) * 2, r2 = 9 + (i % 2) * 2;
+      ctx.strokeStyle = i % 2 ? '#7ab0ff' : '#cfe6ff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(Math.cos(a) * r1, Math.sin(a) * r1); ctx.lineTo(Math.cos(a) * r2, Math.sin(a) * r2); ctx.stroke();
+    }
+    ctx.fillStyle = '#eaf4ff'; ctx.beginPath(); ctx.arc(0, 0, 3, 0, 6.29); ctx.fill();
+  } else if (name === 'hook') {
+    ctx.strokeStyle = '#8a6a3a'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(-8, 9); ctx.lineTo(2, -2); ctx.stroke();
+    ctx.fillStyle = '#3a3f45'; ctx.strokeStyle = '#ff9a40'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(9, -9); ctx.lineTo(1, -4); ctx.lineTo(4, -1); ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
 function drawAbilityBar() {
   if (uiMode !== 'play') return;
   const slot = 46, gap = 6, n = ABILITIES.length;
@@ -1361,10 +1452,9 @@ function drawAbilityBar() {
     // ready glow
     const cd = a.cd(), ready = cd <= 0 && me.mana >= a.mana;
     if (ready) { ctx.strokeStyle = 'rgba(232,163,61,0.55)'; ctx.lineWidth = 1; ctx.strokeRect(x - 1, by - 1, slot + 2, slot + 2); }
-    // icon
-    ctx.font = '24px Consolas'; ctx.textAlign = 'center';
-    ctx.fillStyle = ready ? '#ffd27a' : '#5a5048';
-    ctx.fillText(a.icon, x + slot / 2, by + slot / 2 + 9);
+    // icon — drawn vector art, not emoji
+    drawIcon(a.drawIcon, x + slot / 2, by + slot / 2 - 3, 22);
+    ctx.textAlign = 'center';
     // cooldown sweep (dark overlay shrinking upward)
     if (cd > 0) {
       const frac = Math.min(1, cd / a.cdMax());
@@ -1458,18 +1548,19 @@ function drawPlayer(p, isMe) {
 function drawHUD() {
   const xpPct = (me.xp / me.xpNext * 100).toFixed(1);
   const alive = me.alive ? Math.max(0, me.hp | 0) : '☠';
+  const bar = (w, pct, bg, border, fill) => `<div style="width:${w}px;height:10px;background:${bg};border:1px solid ${border};border-radius:5px;box-shadow:inset 0 1px 3px #000a"><div style="width:${pct}%;height:100%;background:${fill};border-radius:5px;box-shadow:0 0 6px ${fill}88"></div></div>`;
   HUD.innerHTML = `
- <div style="display:flex;gap:14px;align-items:center">
-    <div>
-      <div style="color:#e8a33d;font-weight:bold">${LEVELS[game.level].name}</div>
-      <div style="color:#c9b8a0;font-size:12px">HP <b style="color:#ff6b6b">${alive}</b>/${me.maxhp} · MANA ${me.mana | 0} · LVL <b style="color:#ffd75a">${me.level}</b> · 🪙 ${me.gold}${me.potions ? ' · 🧪 ' + me.potions : ''}${me.skillPts ? ` · <b style="color:#8f8">${me.skillPts} PTS (TAB)</b>` : ''}${net.peers.size ? ' · 🧑‍🤝‍🧑 ' + net.peers.size + ' ally' : ''}
-      ${me.comboT > 0 ? ` · <b style="color:#ffd27a">COMBO x${me.comboStep + 1}${me.comboStep === 2 ? ' FINISHER!' : ''}</b>` : ''}</div>
-    </div>
- </div>
- <div style="width:300px;height:9px;background:#1a0d0d;border:1px solid #5a2a2a;border-radius:4px;margin-top:4px"><div style="width:${Math.max(0, me.hp / me.maxhp * 100)}%;height:100%;background:linear-gradient(90deg,#c03030,#ff6b6b);border-radius:4px"></div></div>
- <div style="width:300px;height:5px;background:#0d1220;border:1px solid #2a3a5a;border-radius:3px;margin-top:2px"><div style="width:${me.mana / me.maxmana * 100}%;height:100%;background:#5a8cff;border-radius:3px"></div></div>
- <div style="width:300px;height:5px;background:#1a1a10;border:1px solid #5a4a2a;border-radius:3px;margin-top:2px"><div style="width:${xpPct}%;height:100%;background:#ffd75a;border-radius:3px"></div></div>
- <div style="font-size:11px;color:#8a7a6a;margin-top:2px">WASD move · LMB strike/walk · 1 STRIKE · 2 DASH · 3 NOVA · 4 HOOK · SPACE potion · E talk · TAB skills · M music${me.skillPts ? ' · K: ' + ['MIGHT', 'CELERITY', 'SORCERY', 'CLEAVE', 'BLOODLUST', 'SHADOWSTEP', 'TEMPEST', 'SIPHON', 'WARD'][me.skillMenu || 0] : ''}</div>`;
+ <div style="background:linear-gradient(160deg,rgba(14,9,6,0.92),rgba(6,4,3,0.92));border:1px solid #4a3520;border-radius:12px;padding:10px 14px;box-shadow:0 4px 24px #000c, inset 0 0 20px rgba(120,70,20,0.05)">
+    <div style="color:#e8a33d;font-weight:bold;letter-spacing:2px;font-size:12px">${LEVELS[game.level].name}</div>
+    <div style="color:#c9b8a0;font-size:12px;margin:3px 0 6px">HP <b style="color:#ff6b6b">${alive}</b>/${me.maxhp} · ✦ ${me.mana | 0} · LVL <b style="color:#ffd75a">${me.level}</b> · 🪙 ${me.gold}${me.potions ? ' · 🧪 ' + me.potions : ''}${me.skillPts ? ` · <b style="color:#8f8">${me.skillPts} PTS (TAB)</b>` : ''}${net.peers.size ? ' · 🧑‍🤝‍🧑 ' + net.peers.size : ''}
+    ${me.comboT > 0 ? ` · <b style="color:#ffd27a">COMBO x${me.comboStep + 1}${me.comboStep === 2 ? ' FINISHER!' : ''}</b>` : ''}</div>
+    ${bar(300, Math.max(0, me.hp / me.maxhp * 100), '#1a0d0d', '#5a2a2a', 'linear-gradient(90deg,#c03030,#ff6b6b)')}
+    <div style="height:3px"></div>
+    ${bar(300, me.mana / me.maxmana * 100, '#0d1220', '#2a3a5a', 'linear-gradient(90deg,#2a5acc,#5a8cff)')}
+    <div style="height:3px"></div>
+    ${bar(300, xpPct, '#1a1a10', '#5a4a2a', 'linear-gradient(90deg,#8a6a1a,#ffd75a)')}
+    <div style="font-size:10px;color:#7a6a5a;margin-top:5px;letter-spacing:0.5px">WASD · LMB strike · RMB hook · 1-3 abilities · SPACE potion · E talk · C char · B bag · TAB skills · M music</div>
+ </div>`;
 }
 function loop() { update(); draw(); requestAnimationFrame(loop); }
 
