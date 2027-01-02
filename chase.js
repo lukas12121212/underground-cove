@@ -131,6 +131,20 @@ function genAmbience() {
       if (map[yy]?.[xx] === 0) props.push({ kind: R() < 0.5 ? 'crate' : 'column', x: xx, y: yy });
     }
   }
+  // TREASURE CHESTS — 2-3 per level, seeded (coop sees the same chests).
+  // E to crack: success = loot burst, fail = trap bites (dmg) or the lock
+  // resists; broken chests stay open and looted.
+  chests = [];
+  const chestRooms = rooms.filter(r => r.w >= 5 && r.h >= 5);
+  const nChests = Math.min(chestRooms.length, 2 + Math.floor(R() * 2));
+  for (let k = 0; k < nChests; k++) {
+    const r = chestRooms[k + Math.floor(R() * chestRooms.length)];
+    const xx = r.x + 1 + Math.floor(R() * (r.w - 2)), yy = r.y + 1 + Math.floor(R() * (r.h - 2));
+    if (map[yy]?.[xx] !== 0) continue;
+    chests.push({ x: xx * TS + TS / 2, y: yy * TS + TS / 2, ti: xx, tj: yy,
+      locked: true, broken: false, trap: R() < 0.4, tries: 0,
+      quality: R() < 0.2 ? 2 : R() < 0.5 ? 1 : 0 }); // quality boosts loot rolls
+  }
 }
 
 // ---------- seeded rng (same seed = same dungeon for all coop players) ----------
@@ -233,6 +247,8 @@ const mkPlayer = () => ({
   aim: 0
 });
 let me = mkPlayer(), game = null, enemies = [], loot = [], particles = [], floats = [], rings = [], granniesQ = [], corpses = [];
+let vendor = null; // the SMITH — one per level, heals/repairs/buys
+let chests = []; // treasure chests — lockpicking with trap risk
 let monster = null, monsterKilled = 0;
 const keys = {};
 let camX = 0, camY = 0, shake = 0, msgT = 0, hitStop = 0, trauma = 0;
@@ -424,6 +440,13 @@ function startLevel(i, seed) {
   };
   spawnPacks(i);
   spawnGrannies(i);
+  // THE SMITH — one per level, near your spawn: heals, repairs, buys gear
+  const vp = findOpen();
+  vendor = {
+    x: vp.x, y: vp.y,
+    name: ['Bram the Smith', 'Old Hackett', 'Iron Marla'][i % 3],
+    greet: ['“Steel keeps you alive down here, knight.”', '“Everything breaks. I fix. For coin.”', '“Buy or sell — my forge, my rules.”'][i % 3]
+  };
   if (net.on) netSend({ t: 'level', level: i, seed: s });
   say(L.name + ' — slay everything, find the stairs ▼', 4200);
 }
@@ -562,8 +585,11 @@ function rollLoot(x, y, level) {
   const it = ITEMS[Math.floor(R() * ITEMS.length)];
   const stat = it.stat; // each slot has its natural stat (weapon/gloves=ATK, armor/helm/belt/boots/shoulders=HP, amulet/ring=MANA)
   const bonus = Math.ceil(rar * 4 + (1 + Math.floor(R() * (2 + level * 2))) * (stat === 'atk' ? 3 : stat === 'hp' ? 4 : 2));
+  // DURABILITY: gear wears down as you fight; the SMITH repairs for gold
+  const duraMax = 40 + rar * 20;
   loot.push({
     kind: 'gear', x, y, rar, slot: it.slot, icon: it.icon, stat, bonus, dropT: performance.now(),
+    dura: duraMax, duraMax,
     name: RARITY[rar].name.toUpperCase() + ' ' + it.text
   });
 }
@@ -572,7 +598,7 @@ function rollLoot(x, y, level) {
 // equip via the CHARACTER sheet (C). One item per slot;
 // equipping swaps the old one back into the bag.
 // ============================================================
-function itemScore(it) { return it ? it.bonus : -1; }
+function itemScore(it) { return it ? (it.dura <= 0 ? it.bonus * 0.25 : it.bonus) : -1; }
 // LEGENDARY POWERS: each equipped LEGENDARY (rar 3) item carries hidden powers —
 // +8% crit chance and +3 HP heal per crit, stacking per legendary piece.
 function legendaryCritBonus() {
@@ -595,6 +621,127 @@ function equipItem(bagIdx) {
   sfx(1200, 0.15, 'triangle', 0.1);
   renderPanels(); // live-update open C/B panels
 }
+// ---------- THE SMITH — per-level vendor: heal / repair / sell / buy potion ----------
+let vendorOpen = false;
+function vendorRepairCost() {
+  // 2 gold per missing dura point across equipped + bag gear
+  let miss = 0;
+  for (const s in me.equip) { const it = me.equip[s]; if (it && it.duraMax) miss += it.duraMax - it.dura; }
+  for (const it of me.bag) if (it.duraMax) miss += it.duraMax - it.dura;
+  return miss * 2;
+}
+function vendorSellPrice(it) { return Math.max(5, Math.round(it.bonus * (2 + it.rar * 3))); }
+function vendorInteract() {
+  if (!vendor || Math.hypot(vendor.x - me.x, vendor.y - me.y) > 80) { say('No smith here.', 1200); return; }
+  vendorOpen = !vendorOpen; renderVendor(); sfx(600, 0.1, 'triangle', 0.07);
+}
+function renderVendor() {
+  const el = document.getElementById('vendor');
+  if (!el) return;
+  if (!vendorOpen) { el.style.display = 'none'; return; }
+  el.style.display = 'block';
+  const rc = vendorRepairCost();
+  const sellable = me.bag.map((it, i) => `<div style="display:flex;justify-content:space-between;align-items:center;border:1px solid ${RARITY[it.rar || 0].c};border-radius:6px;padding:3px 6px;margin:2px 0;background:#0a0705">
+      <span style="color:${RARITY[it.rar || 0].c};font-size:11px">${it.name} +${it.bonus}</span>
+      <button onclick="vendorSell(${i})" style="font-family:inherit;background:#2a1e10;color:#ffd75a;border:1px solid #6a4a2a;border-radius:5px;font-size:10px;padding:2px 8px;cursor:pointer">sell ${vendorSellPrice(it)}🪙</button>
+    </div>`).join('') || '<div style="color:#665;font-size:11px">bag empty — nothing to sell</div>';
+  el.innerHTML = `<div style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);border:2px solid #6a4a2a;border-radius:14px;padding:16px;background:linear-gradient(160deg,rgba(20,12,6,0.97),rgba(8,5,3,0.97));width:380px;z-index:9;box-shadow:0 0 50px #000">
+    <div style="color:#e8a33d;font-weight:bold;letter-spacing:2px;text-align:center">⚒ ${vendor.name.toUpperCase()} ⚒</div>
+    <div style="color:#8a7a6a;font-size:11px;text-align:center;margin:3px 0 10px;font-style:italic">${vendor.greet} · your gold: <b style="color:#ffd75a">${me.gold}🪙</b></div>
+    <div style="display:flex;gap:8px;margin-bottom:10px">
+      <button onclick="vendorHeal()" style="flex:1;font-family:inherit;background:#1a0f0f;color:#ff8b8b;border:1px solid #5a2a2a;border-radius:8px;padding:8px;cursor:pointer;font-size:12px">HEAL<br><span style="font-size:10px;color:#c98">full HP · 30🪙</span></button>
+      <button onclick="vendorRepair()" style="flex:1;font-family:inherit;background:#0f141a;color:#8ab8ff;border:1px solid #2a3a5a;border-radius:8px;padding:8px;cursor:pointer;font-size:12px">REPAIR ALL<br><span style="font-size:10px;color:#678">${rc === 0 ? 'nothing worn' : rc + '🪙'}</span></button>
+      <button onclick="vendorBuyPotion()" style="flex:1;font-family:inherit;background:#14100f;color:#ff9ab8;border:1px solid #5a2a3a;border-radius:8px;padding:8px;cursor:pointer;font-size:12px">POTION<br><span style="font-size:10px;color:#c78">+1 · 40🪙</span></button>
+    </div>
+    <div style="border-top:1px solid #3a2a18;padding-top:8px;max-height:180px;overflow-y:auto">${sellable}</div>
+    <div style="color:#665;font-size:10px;margin-top:8px;text-align:center">E closes · broken gear (dura 0) deals only 25% of its bonus</div>
+  </div>`;
+}
+function vendorHeal() {
+  if (me.gold < 30) { say('Not enough gold, knight.', 1600); return; }
+  if (me.hp >= me.maxhp) { say('You are already whole.', 1400); return; }
+  me.gold -= 30; me.hp = me.maxhp;
+  float(me.x, me.y - 40, 'FULL HEAL', '#6aef8a'); sfx(900, 0.3, 'sine', 0.12); ring(me.x, me.y - 10, 4, 8, 50, '#6aef8a', 3);
+  renderVendor();
+}
+function vendorRepair() {
+  const rc = vendorRepairCost();
+  if (rc === 0) { say('Nothing needs the forge.', 1400); return; }
+  if (me.gold < rc) { say('The forge wants ' + rc + ' gold.', 1800); return; }
+  me.gold -= rc;
+  for (const s in me.equip) { const it = me.equip[s]; if (it && it.duraMax) it.dura = it.duraMax; }
+  for (const it of me.bag) if (it.duraMax) it.dura = it.duraMax;
+  applyEquip();
+  float(me.x, me.y - 40, 'ALL REPAIRED', '#8ab8ff'); sfx(1100, 0.3, 'square', 0.1);
+  renderVendor();
+}
+function vendorBuyPotion() {
+  if (me.gold < 40) { say('A potion costs 40 gold.', 1600); return; }
+  me.gold -= 40; me.potions++;
+  float(me.x, me.y - 40, '+1 potion', '#ff6b8a'); sfx(700, 0.2, 'triangle', 0.1);
+  renderVendor();
+}
+function vendorSell(i) {
+  const it = me.bag[i];
+  if (!it) return;
+  const price = vendorSellPrice(it);
+  me.bag.splice(i, 1); me.gold += price;
+  float(me.x, me.y - 40, '+' + price + ' gold', '#ffd75a'); sfx(1300, 0.15, 'triangle', 0.1);
+  renderVendor();
+}
+
+// ---------- TREASURE CHESTS — E to crack; traps bite, luck pays ----------
+function chestInteract() {
+  for (const c of chests) {
+    if (c.broken || Math.hypot(c.x - me.x, c.y - me.y) > 60) continue;
+    if (!c.locked) continue;
+    c.tries++;
+    // success odds rise per try: 45% + 15%/try
+    if (R() < 0.45 + c.tries * 0.15) {
+      c.locked = false; c.broken = true;
+      say('The lock gives way!', 1600);
+      sfx(1200, 0.3, 'triangle', 0.14); burst(c.x, c.y - 10, '#ffd75a', 16);
+      // loot burst scaled by quality (0..2): gold + potions + gear rolls
+      const g = 15 + c.quality * 25 + Math.floor(R() * 15) * (1 + game.level);
+      loot.push({ kind: 'gold', x: c.x + (R() - .5) * 50, y: c.y + 25, dropT: performance.now(), amount: g });
+      if (R() < 0.5 + c.quality * 0.2) loot.push({ kind: 'potion', x: c.x + (R() - .5) * 50, y: c.y + 30, dropT: performance.now() });
+      const rolls = 1 + c.quality + (R() < 0.3 ? 1 : 0);
+      for (let i = 0; i < rolls; i++) {
+        // quality nudges rarity: temporary level boost
+        const before = loot.length; rollLoot(c.x + (R() - .5) * 60, c.y + 20 + (R() - .5) * 30, game.level + c.quality * 2);
+        if (loot.length > before && loot[loot.length - 1].kind === 'gear') loot[loot.length - 1].rar = Math.min(3, loot[loot.length - 1].rar + (c.quality > 1 && R() < 0.5 ? 1 : 0));
+      }
+      ring(c.x, c.y - 8, 4, 10, 60, '#ffd75a', 3);
+    } else if (c.trap && R() < 0.5) {
+      // TRAP — poisoned needle / fire glyph bites for trying
+      say('A trap! The chest bites!', 1800);
+      hurtPlayer(10 + game.level * 3, 'TRAP');
+      burst(c.x, c.y - 10, '#b060ff', 12);
+    } else {
+      say('The lock resists... (' + c.tries + (c.tries === 1 ? ' try' : ' tries') + ')', 1400);
+      sfx(300, 0.12, 'square', 0.06);
+    }
+    return;
+  }
+}
+
+function chestDraw(c, camX, camY) {
+  const px = c.x - camX, py = c.y - camY;
+  // closed chest uses the anim sprite frame 0; open/broken shows frame 2
+  const fr = c.broken ? 2 : 0;
+  const im = SPR['chest_empty_open_anim_f' + fr + '.png'];
+  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(px, py + 2, 13, 4, 0, 0, 7); ctx.fill();
+  if (im && im.complete) {
+    ctx.drawImage(im, px - TS / 2, py - TS / 2, TS, TS);
+    if (!c.broken) { // locked chests glow faintly, quality 2 glows gold
+      const pul = 0.35 + Math.sin(performance.now() / 260 + c.x) * 0.2;
+      ctx.fillStyle = c.quality === 2 ? `rgba(255,215,90,${pul})` : `rgba(180,140,60,${pul * 0.7})`;
+      ctx.fillRect(px - TS / 2, py - TS / 2, TS, TS);
+    }
+  }
+  if (!c.broken && Math.hypot(c.x - me.x, c.y - me.y) < 60) { ctx.fillStyle = '#8be26a'; ctx.font = 'bold 11px Consolas'; ctx.textAlign = 'center'; ctx.fillText('[E] crack', px, py - TS / 2 - 6); ctx.textAlign = 'left'; }
+}
+
 function dropBagItem(i) {
   const it = me.bag[i];
   if (!it) return;
@@ -619,7 +766,7 @@ function applyEquip() {
   // bonuses live in me.eqBonus so nothing double-applies)
   const old = me.eqBonus || { atk: 0, hp: 0, mana: 0 };
   const b = { atk: 0, hp: 0, mana: 0 };
-  for (const s in me.equip) { const it = me.equip[s]; if (it) b[it.stat] += it.bonus; }
+  for (const s in me.equip) { const it = me.equip[s]; if (it) b[it.stat] += it.dura <= 0 ? Math.ceil(it.bonus * 0.25) : it.bonus; }
   me.eqBonus = b;
   me.bonusAtk = b.atk;
   me.maxhp += b.hp - old.hp; if (b.hp < old.hp) me.hp = Math.min(me.hp, me.maxhp); else me.hp += b.hp - old.hp;
@@ -634,7 +781,7 @@ function pickupCheck() {
       else {
         // gear -> BAG (equip via C)
         if (me.bag.length >= 24) { float(l.x, l.y, 'BAG FULL!', '#ff5050'); continue; }
-        me.bag.push({ slot: l.slot, icon: l.icon, stat: l.stat, bonus: l.bonus, rar: l.rar || 0, name: l.name });
+        me.bag.push({ slot: l.slot, icon: l.icon, stat: l.stat, bonus: l.bonus, rar: l.rar || 0, name: l.name, dura: l.dura, duraMax: l.duraMax });
         const rc = (RARITY[l.rar] || RARITY[0]).c;
         float(l.x, l.y, l.name + ' → bag (B)', rc);
         sfx(1400, 0.15, 'triangle', 0.09); ring(l.x, l.y - 10, 4, 4, 30, rc, 2);
@@ -719,6 +866,9 @@ function attack() {
     const heal = legendaryHealOnCrit();
     if (heal && me.hp < me.maxhp) { me.hp = Math.min(me.maxhp, me.hp + heal); float(me.x, me.y - 44, '+' + heal + ' ✦', '#6aef8a'); }
   }
+  // DURABILITY: the weapon wears with every swing (min dura 0 = 25% effect)
+  const w = me.equip.weapon;
+  if (w && w.duraMax) w.dura = Math.max(0, w.dura - (R() < 0.12 ? 1 : 0));
   const arc = finisher && me.tree.cleave ? 2.6 : 1.5;
   const reach = 52 + me.sk.might * 4;
   const targets = enemiesInArc(reach, arc, me.x, me.y, aimAngle);
@@ -1036,7 +1186,13 @@ function onKeyDown(e) {
   if (e.code === 'Digit4' || e.key === '4') { if (!e.repeat) fireHook(); }
   if ((e.code === 'KeyQ' || e.key === 'q') && !e.repeat) attack(); // Q = attack (legacy)
   if ((e.code === 'Space' || e.key === ' ') && !e.repeat) drinkPotion();
-  if ((e.code === 'KeyE' || e.key === 'e') && !e.repeat) grannyInteract();
+  if ((e.code === 'KeyE' || e.key === 'e') && !e.repeat) {
+    // nearest interactable wins: chest > smith > granny
+    const nc = chests && chests.find(c => !c.broken && Math.hypot(c.x - me.x, c.y - me.y) < 60);
+    if (nc) chestInteract();
+    else if (vendor && Math.hypot(vendor.x - me.x, vendor.y - me.y) < 80) vendorInteract();
+    else grannyInteract();
+  }
   if ((e.code === 'KeyM' || e.key === 'm') && !e.repeat) coveMusicToggle();
   if ((e.code === 'KeyK' || e.key === 'k') && !e.repeat) toggleTree(); // K also opens the tree
   if (e.code === 'Tab' || e.key === 'Tab') { e.preventDefault(); toggleTree(); return; }
@@ -1519,6 +1675,30 @@ function draw() {
       }
       if (l.rar >= 2) { ctx.fillStyle = c; ctx.font = 'bold 10px Consolas'; ctx.textAlign = 'center'; ctx.fillText(l.name, px, py - 14 + bob); ctx.textAlign = 'left'; }
     }
+  }
+  // ---- TREASURE CHESTS ----
+  for (const c of chests) {
+    if (c.x - camX < -TS || c.x - camX > W + TS || c.y - camY < -TS || c.y - camY > H + TS) continue;
+    chestDraw(c, camX, camY);
+  }
+  // ---- the SMITH (per-level vendor) ----
+  if (vendor) {
+    const px = vendor.x - camX, py = vendor.y - camY;
+    const fbob = Math.abs(Math.sin(performance.now() / 160 + vendor.x)) * 2;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(px, py + 1, 11, 4, 0, 0, 7); ctx.fill();
+    // burly smith: leather apron, glowing forge ember above
+    ctx.fillStyle = '#5a3a28'; ctx.fillRect(px - 9, py - 28 - fbob, 18, 26);
+    ctx.fillStyle = '#2a1c12'; ctx.fillRect(px - 9, py - 18 - fbob, 18, 16); // apron
+    ctx.fillStyle = '#e8a33d'; ctx.fillRect(px - 7, py - 20 - fbob, 14, 3); // apron strap
+    ctx.fillStyle = '#d8b090'; ctx.fillRect(px - 6, py - 34 - fbob, 12, 7);
+    ctx.fillStyle = '#3a2a1a'; ctx.fillRect(px - 6, py - 36 - fbob, 12, 3); // hair
+    ctx.fillStyle = '#2b2620'; ctx.fillRect(px - 4, py - 31 - fbob, 2, 2); ctx.fillRect(px + 2, py - 31 - fbob, 2, 2);
+    // forge glow + name — the ember pulses
+    const emb = 0.5 + Math.sin(performance.now() / 200) * 0.3;
+    ctx.fillStyle = `rgba(255,120,40,${emb})`; ctx.beginPath(); ctx.arc(px, py - 44 - fbob, 3.5, 0, 7); ctx.fill();
+    ctx.fillStyle = '#e8a33d'; ctx.font = 'bold 10px Consolas'; ctx.textAlign = 'center';
+    ctx.fillText('⚒ ' + vendor.name, px, py - 52 - fbob); ctx.textAlign = 'left';
+    if (Math.hypot(vendor.x - me.x, vendor.y - me.y) < 80) { ctx.fillStyle = '#8be26a'; ctx.font = 'bold 11px Consolas'; ctx.textAlign = 'center'; ctx.fillText('[E]', px, py - 60 - fbob); ctx.textAlign = 'left'; }
   }
   // ---- grannies ----
   for (const g of granniesQ) {
