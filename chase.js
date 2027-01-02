@@ -40,15 +40,14 @@ const CANDIDATE_WS = [
 let SERVER_WS = CANDIDATE_WS[0], SERVER_HTTP = (window.COVE_SERVER_HTTP || SERVER_WS.replace(/\/ws\/?$/, '').replace(/^ws/, 'http'));
 
 // ---------- sprites ----------
+// ONE design only: the purple sword knight (hero-* set). No mixing.
 const SPR = {};
 const FILES = [
-  'hero-idle-1.png',
+  'hero-idle-1.png', 'hero-idle-2.png', 'hero-idle-3.png', 'hero-idle-4.png',
   'hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png',
   'hero-attack-1.png', 'hero-attack-2.png', 'hero-attack-3.png', 'hero-attack-4.png', 'hero-attack-5.png',
   'hero-jump-1.png', 'hero-jump-2.png', 'hero-jump-3.png', 'hero-jump-4.png',
-  'player-run-front-1.png', 'player-run-front-2.png', 'player-run-front-3.png', 'player-run-front-4.png',
-  'player-run-back-1.png', 'player-run-back-2.png', 'player-run-back-3.png', 'player-run-back-4.png',
-  'player-idle-1.png', 'player-front.png', 'player-back.png',
+  'hero-hurt.png', 'hero-crouch.png',
   'skeleton-1.png', 'skeleton-4.png',
   'goblin_idle_anim_f0.png', 'goblin_run_anim_f0.png', 'goblin_run_anim_f1.png', 'goblin_run_anim_f2.png', 'goblin_run_anim_f3.png',
   'wizzard_m_idle_anim_f0.png', 'wizzard_m_idle_anim_f1.png', 'wizzard_m_idle_anim_f2.png', 'wizzard_m_idle_anim_f3.png',
@@ -114,6 +113,23 @@ function genDungeon(level, seed) {
 const tileAt = (x, y) => map[Math.floor(y / TS)]?.[Math.floor(x / TS)];
 const solidAt = (x, y) => { const t = tileAt(x, y); return t === 1 || t === undefined; };
 const walkable = (x, y) => !solidAt(x, y);
+// BODY collision: the hero is ~24px wide — checking only the center point lets
+// the body overlap walls and wedges you in corridors. Check the bounding box.
+const PR = 11; // player body radius
+const bodyFree = (x, y) => walkable(x, y) && walkable(x - PR, y - PR * 0.5) && walkable(x + PR, y - PR * 0.5)
+  && walkable(x - PR, y + PR * 0.5) && walkable(x + PR, y + PR * 0.5);
+// global unstick: called every frame — if the hero center ended up inside a
+// wall by ANY path (dash, hook, spawn), spiral out to the nearest open spot
+function unstick() {
+  if (bodyFree(me.x, me.y)) return;
+  for (let r = 1; r <= 6; r++) {
+    for (let a = 0; a < 12; a++) {
+      const ang = a * Math.PI / 6;
+      const ax = me.x + Math.cos(ang) * r * TS * 0.4, ay = me.y + Math.sin(ang) * r * TS * 0.4;
+      if (bodyFree(ax, ay)) { me.x = ax; me.y = ay; return; }
+    }
+  }
+}
 
 // line of sight: Bresenham — walls block the sight & the fog of war
 function hasLos(x0, y0, x1, y1) {
@@ -492,7 +508,9 @@ function fireHook() {
   if (hook) { hook = null; sfx(200, 0.08, 'square', 0.06); return; } // press again to cancel
   if (me.hookCd > 0 || !me.alive) return;
   me.hookCd = 70;
-  hook = { x: me.x, y: me.y - 20, vx: Math.cos(aimAngle) * 13, vy: Math.sin(aimAngle) * 13, state: 'out', max: 300, len: 0, travel: 0, target: null, friendly: false };
+  // launch from in front of the hero so an adjacent wall can't instantly swallow it
+  const sx = me.x + Math.cos(aimAngle) * 14, sy = me.y - 20 + Math.sin(aimAngle) * 14;
+  hook = { x: sx, y: sy, vx: Math.cos(aimAngle) * 13, vy: Math.sin(aimAngle) * 13, state: 'out', max: 300, len: 14, travel: 0, target: null, friendly: false };
   sfx(700, 0.08, 'triangle', 0.08);
 }
 function updateHook() {
@@ -505,9 +523,9 @@ function updateHook() {
     for (const p of net.peers.values()) {
       if (p.alive && Math.hypot(p.x - hook.x, p.y - 16 - hook.y) < 22) { hook.state = 'pull'; hook.target = p; hook.friendly = true; sfx(500, 0.1, 'triangle', 0.08); return; }
     }
-    const hitWall = tileAt(hook.x, hook.y) === 1;
+    const hitWall = solidAt(hook.x, hook.y); // walls AND out-of-map count
     if (hook.len > hook.max || hitWall) {
-      if (hitWall && hook.travel > 60) { hook.state = 'pull'; sfx(300, 0.12, 'square', 0.08); }
+      if (hitWall && hook.travel > 40) { hook.state = 'pull'; sfx(300, 0.12, 'square', 0.08); }
       else hook.state = 'back';
     }
   } else if (hook.state === 'pull') {
@@ -523,10 +541,13 @@ function updateHook() {
       const nx = t.x + tdx / td * step, ny = t.y + tdy / td * step;
       if (walkable(nx, ny)) { t.x = nx; t.y = ny; }
     } else {
+      // WALL: yank me toward the hook point FAST (body collision, stop at wall)
       const dx = hook.x - me.x, dy = hook.y - me.y, d = Math.hypot(dx, dy) || 1;
-      if (d < 30) { hook = null; return; }
-      me.x += dx / d * 9; me.y += dy / d * 9;
-      if (solidAt(me.x, me.y)) hook = null;
+      const step = Math.min(9, d - 20);
+      const nx = me.x + dx / d * step, ny = me.y + dy / d * step;
+      if (bodyFree(nx, me.y)) me.x = nx;
+      if (bodyFree(me.x, ny)) me.y = ny;
+      if (d < 34 || !bodyFree(nx, ny)) hook = null;
     }
   } else if (hook.state === 'back') { hook.len -= 18; if (hook.len <= 0) hook = null; }
 }
@@ -667,10 +688,11 @@ function update() {
   if (me.comboT <= 0) me.comboStep = 0;
   me.mana = Math.min(me.maxmana, me.mana + 0.06); // mana regen
 
-  // aim: mouse angle from the player
+  // aim: mouse angle from the player — the knight FACES his aim
   const aimMdx = mouseSX - (me.x - camX), aimMdy = mouseSY - (me.y - 24 - camY);
   if (Math.abs(aimMdx) > 4 || Math.abs(aimMdy) > 4) aimAngle = Math.atan2(aimMdy, aimMdx);
   me.aim = aimAngle;
+  me.face = Math.cos(aimAngle) >= 0 ? 1 : -1; // right half = face right, left half = face left
 
   // movement: WASD/arrows, or click-to-move toward the mouse
   if (me.alive) {
@@ -697,8 +719,8 @@ function update() {
         if (dx || dy) { const dl = Math.hypot(dx, dy) || 1; ddx = dx / dl; ddy = dy / dl; }
         else { ddx = Math.cos(me.dashDir); ddy = Math.sin(me.dashDir); }
         const nx = me.x + ddx * spd, ny = me.y + ddy * spd;
-        if (walkable(nx, me.y)) me.x = nx; else me.dashT = 0; // wall: dash stops, you slide along it
-        if (walkable(me.x, ny)) me.y = ny; else me.dashT = 0;
+        if (bodyFree(nx, me.y)) me.x = nx; else me.dashT = 0; // wall: dash stops, you slide along it
+        if (bodyFree(me.x, ny)) me.y = ny; else me.dashT = 0;
         // safety net: if somehow inside a wall (edge case), push out to nearest open tile
         if (solidAt(me.x, me.y)) {
           for (let r = 1; r <= 4 && solidAt(me.x, me.y); r++) {
@@ -712,11 +734,12 @@ function update() {
         if (me.tree.shadowstep) for (const e of enemies) if (Math.hypot(e.x - me.x, e.y - me.y) < 26 && !e.dashHit) { e.dashHit = true; damageEnemy(e, 18, '#8a7abf'); }
       } else {
         const nx = me.x + dx / l * spd, ny = me.y + dy / l * spd;
-        if (walkable(nx, me.y)) me.x = nx;
-        if (walkable(me.x, ny)) me.y = ny;
+        if (bodyFree(nx, me.y)) me.x = nx;
+        if (bodyFree(me.x, ny)) me.y = ny;
       }
       if (!me.dashT) for (const e of enemies) e.dashHit = false;
-      if (dx) me.face = dx > 0 ? 1 : -1;
+      // facing is driven by the AIM (mouse), not the walk direction —
+      // so the knight always turns toward where you point
       me.vert = Math.abs(dy) > Math.abs(dx) ? (dy < 0 ? 'back' : 'front') : 'side';
       me.ft++; if (me.ft % 6 === 0) me.frame = (me.frame + 1) % 6;
     }
@@ -724,6 +747,7 @@ function update() {
 
   // hook physics
   updateHook();
+  unstick(); // the hero can NEVER stay inside a wall, whatever moved him there
   // loot pickup
   pickupCheck();
 
@@ -754,7 +778,10 @@ function update() {
   enemies = enemies.filter(e => e.alive);
 
   // BOSS — the ancient one of this floor; wakes when you come near
-  if (monster && monster.awake !== false && monster.hp > 0) {
+  // (NOTE: the wake check must run even while asleep — old condition
+  // `monster.awake !== false` meant the sleeping boss was NEVER evaluated,
+  // so he stayed frozen forever. Fixed by branching on hp only.)
+  if (monster && monster.hp > 0 && monster.x > -999) {
     if (!monster.awake) {
       if (Math.hypot(me.x - monster.x, me.y - monster.y) < 200) {
         monster.awake = true; monster.aggro = true;
@@ -765,7 +792,20 @@ function update() {
       if (d > 30) {
         const ang = Math.atan2(me.y - monster.y, me.x - monster.x);
         const nx = monster.x + Math.cos(ang) * monster.speed, ny = monster.y + Math.sin(ang) * monster.speed;
-        if (walkable(nx, ny)) { monster.x = nx; monster.y = ny; }
+        // per-axis slide: a big boss must not jam on wall corners
+        if (bodyFree(nx, monster.y)) monster.x = nx;
+        if (bodyFree(monster.x, ny)) monster.y = ny;
+        // boss unstick: if wedged, spiral to the nearest open tile
+        if (!bodyFree(monster.x, monster.y)) {
+          for (let r = 1; r <= 5; r++) {
+            let done = false;
+            for (let a = 0; a < 12 && !done; a++) {
+              const ax = monster.x + Math.cos(a * Math.PI / 6) * r * TS * 0.45, ay = monster.y + Math.sin(a * Math.PI / 6) * r * TS * 0.45;
+              if (bodyFree(ax, ay)) { monster.x = ax; monster.y = ay; done = true; }
+            }
+            if (done) break;
+          }
+        }
         monster.ft++; if (monster.ft % 8 === 0) monster.frame = (monster.frame + 1) % 4;
       }
       if (d < 40 && --monster.cool <= 0) { monster.cool = 70; hurtPlayer(16 + game.level * 4, monster.name); ring(monster.x, monster.y - 30, 8, 6, 60, '#ff5050', 4); }
@@ -1084,13 +1124,12 @@ function drawAbilityBar() {
 }
 function drawPlayer(p, isMe) {
   const px = p.x - camX, py = p.y - camY;
+  // ONE design: the sword knight. side-view frames, flipped by facing.
+  // (vert is kept for compat but every state uses the same set — no mixing)
   let files;
-  if (p.atkT > 0) files = ['hero-attack-2.png', 'hero-attack-3.png', 'hero-attack-4.png'];
-  else if (p.moving) {
-    if (p.vert === 'front') files = ['player-run-front-1.png', 'player-run-front-2.png', 'player-run-front-3.png', 'player-run-front-4.png'];
-    else if (p.vert === 'back') files = ['player-run-back-1.png', 'player-run-back-2.png', 'player-run-back-3.png', 'player-run-back-4.png'];
-    else files = ['hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png'];
-  } else files = p.vert === 'front' ? ['player-front.png'] : p.vert === 'back' ? ['player-back.png'] : ['hero-idle-1.png'];
+  if (p.atkT > 0) files = ['hero-attack-1.png', 'hero-attack-2.png', 'hero-attack-3.png', 'hero-attack-4.png', 'hero-attack-5.png'];
+  else if (p.moving) files = ['hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png'];
+  else files = ['hero-idle-1.png', 'hero-idle-2.png', 'hero-idle-3.png', 'hero-idle-4.png'];
   const im = SPR[files[(p.ft || 0) % files.length]] || SPR['hero-idle-1.png'];
   // shadow
   ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.ellipse(px, py + 2, 11, 4, 0, 0, 6.29); ctx.fill();
