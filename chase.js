@@ -10,6 +10,9 @@
 
 // ---------- error trap: crashes show IN GAME ----------
 window.onerror = function (msg, src, line, col) {
+  // 'Script error.' at 0:0 = cross-origin widget noise (SoundCloud iframe) —
+  // harmless, never ours. Show only real errors with a file+line.
+  if (line === 0 && col === 0 && String(msg).includes('Script error')) return;
   const el = document.getElementById('errbox') || (() => {
     const d = document.createElement('div'); d.id = 'errbox';
     d.style.cssText = 'position:fixed;top:80px;left:50%;transform:translateX(-50%);background:#5a0a0a;color:#ffb0b0;border:2px solid #f88;border-radius:10px;padding:10px 16px;font-family:Consolas,monospace;font-size:13px;z-index:99;max-width:80%;white-space:pre-wrap';
@@ -373,6 +376,7 @@ function beginRun(level, seed, coop) {
   clearTimeout(healthTimer);
   game = { level, t: 0, danger: 0, kills: 0 };
   startLevel(level, seed);
+  musicStart(); // music fades in quietly on run start (user gesture already happened)
 }
 function startLevel(i, seed) {
   const s = seed || (1337 + i * 911);
@@ -1055,6 +1059,18 @@ function coveMusicToggle() {
   if (scOn) { let t = 0; const tick = () => { try { scWidget.setVolume(scVol); } catch (e) { } if (++t < 5) setTimeout(tick, 600); }; tick(); }
   say(scOn ? '🎵 THE DROWNED COVE — playing (M to stop)' : '🎵 music off', 1600);
 }
+// AUTOPLAY: music starts (quietly) the moment the run begins — no M needed.
+// Browsers block audible autoplay until user interaction; DESCEND SOLO click
+// counts as one, so start the widget right then.
+function musicStart() {
+  if (scOn) return; // already playing (M pressed earlier)
+  scOn = true;
+  scVol = 18; // background level — the old 30 was too loud over gameplay
+  ensureCoveMusic();
+  if (scWidget) { try { scWidget.setVolume(scVol); scWidget.play(); } catch (e) { } }
+  else { let t = 0; const tick = () => { if (scWidget) { try { scWidget.setVolume(scVol); scWidget.play(); } catch (e) { } } else if (++t < 20) setTimeout(tick, 500); }; tick(); }
+}
+window.addEventListener('error', () => { }, true); // swallow widget cross-frame script errors (line 0:0)
 
 // ---------- audio ----------
 let AC = null;
