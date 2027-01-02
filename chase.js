@@ -65,6 +65,24 @@ const FILES = [
 ];
 FILES.forEach(n => { const i = new Image(); i.src = 'assets/' + n; SPR[n] = i; });
 
+// ---------- ambience: torches on walls, floor decals, dust motes ----------
+let torches = [], decals = [], motes = [];
+function genAmbience() {
+  torches = []; decals = []; motes = [];
+  for (const r of rooms) {
+    // torches on wall tiles bordering floor, sparse rhythm
+    for (let y = r.y - 1; y <= r.y + r.h; y += 3 + Math.floor(R() * 3)) for (let x = r.x - 1; x <= r.x + r.w; x += 4 + Math.floor(R() * 4)) {
+      if (map[y]?.[x] === 1 && (map[y + 1]?.[x] === 0 || map[y + 1]?.[x] === 2)) torches.push({ x: x * TS + TS / 2, y: y * TS + TS - 6, flick: R() * 6.28 });
+    }
+    // decals: cracks & old blood on random floor tiles
+    for (let k = 0; k < r.w * r.h * 0.06; k++) {
+      const xx = (r.x + 1 + R() * (r.w - 2)) * TS, yy = (r.y + 1 + R() * (r.h - 2)) * TS;
+      if (tileAt(xx, yy) === 0) decals.push({ x: xx + R() * TS, y: yy + R() * TS, kind: R() < 0.4 ? 'blood' : 'crack', a: R() * 6.28, s: 0.5 + R() });
+    }
+  }
+  for (let k = 0; k < 40; k++) motes.push({ x: R() * MW * TS, y: R() * MH * TS, vx: (R() - .5) * 0.15, vy: -0.05 - R() * 0.12, ph: R() * 6.28 });
+}
+
 // ---------- seeded rng (same seed = same dungeon for all coop players) ----------
 let rngState = 1;
 function srand(s) { rngState = (s >>> 0) || 1; }
@@ -255,6 +273,7 @@ function startLevel(i, seed) {
   const s = seed || (1337 + i * 911);
   if (game) { game.level = i; game.t = 0; game.danger = 0; } else game = { level: i, t: 0, danger: 0, kills: 0 };
   genDungeon(i, s);
+  genAmbience();
   enemies = []; loot = []; floats = [];
   const r0 = rooms[0];
   me.x = (r0.cx - 0.5) * TS; me.y = (r0.cy - 0.5) * TS;
@@ -806,7 +825,7 @@ cv.addEventListener('mousedown', e => {
   // clicking an ability-bar slot casts that ability (Diablo interface control)
   if (hoverAbility >= 0) { ABILITIES[hoverAbility].use(); return; }
   if (e.button === 0) { attack(); wantMove = true; }
-  if (e.button === 2) dash();
+  if (e.button === 2) fireHook(); // RMB = hook
 });
 window.addEventListener('mouseup', e => { if (e.button === 0) wantMove = false; });
 cv.addEventListener('contextmenu', e => e.preventDefault());
@@ -1064,6 +1083,8 @@ function update() {
   camX += (fx - W / 2 - camX) * 0.1;
   camY += (fy - H / 2 - camY) * 0.1;
   shake *= 0.86; trauma *= 0.92;
+  // dust motes drift
+  for (const m of motes) { m.x += m.vx; m.y += m.vy; if (m.y < 0) m.y = MH * TS; if (m.x < 0) m.x = MW * TS; if (m.x > MW * TS) m.x = 0; }
   const dgr = game.danger;
   if (dgr > 0.25 && R() < dgr * 0.08) sfx(55, 0.1, 'sine', 0.2 * Math.min(1, dgr));
 }
@@ -1128,6 +1149,38 @@ function draw() {
         ctx.fillStyle = '#4a4048'; ctx.fillRect(px + 16, py + 16, 5, 5);
       }
     }
+    // decals sit on the floor layer (cracks / old blood)
+    if (t === 0 || t === 2) for (const d of decals) {
+      if (Math.abs(d.x - (x + 0.5) * TS) > TS || Math.abs(d.y - (y + 0.5) * TS) > TS) continue;
+      const dx = d.x - camX, dy = d.y - camY;
+      ctx.save(); ctx.translate(dx, dy); ctx.rotate(d.a);
+      if (d.kind === 'blood') {
+        ctx.fillStyle = 'rgba(90,14,14,0.5)';
+        ctx.beginPath(); ctx.ellipse(0, 0, 9 * d.s, 5 * d.s, 0, 0, 6.29); ctx.fill();
+        ctx.fillStyle = 'rgba(120,20,20,0.35)';
+        ctx.beginPath(); ctx.ellipse(4 * d.s, 3 * d.s, 4 * d.s, 2.5 * d.s, 0, 0, 6.29); ctx.fill();
+      } else {
+        ctx.strokeStyle = 'rgba(0,0,0,0.4)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(-8 * d.s, 0); ctx.lineTo(2 * d.s, -2 * d.s); ctx.lineTo(8 * d.s, 1 * d.s); ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+  // ---- wall torches: bracket, flame, flickering light pool ----
+  for (const t2 of torches) {
+    const tx = t2.x - camX, ty = t2.y - camY;
+    if (tx < -80 || tx > W + 80 || ty < -80 || ty > H + 80) continue;
+    const fl = 0.75 + Math.sin(performance.now() / 90 + t2.flick) * 0.25; // flicker
+    // light pool on the floor below
+    const lg = ctx.createRadialGradient(tx, ty + 20, 4, tx, ty + 20, 110 * fl);
+    lg.addColorStop(0, 'rgba(255,160,60,0.16)'); lg.addColorStop(1, 'rgba(255,140,40,0)');
+    ctx.fillStyle = lg; ctx.fillRect(tx - 120, ty - 80, 240, 220);
+    // bracket + flame
+    ctx.fillStyle = '#2a2018'; ctx.fillRect(tx - 3, ty, 6, 12);
+    ctx.fillStyle = `rgba(255,${140 + fl * 60 | 0},40,${0.75 + fl * 0.25})`;
+    ctx.beginPath(); ctx.ellipse(tx, ty - 6, 4, 8 * fl + 3, 0, 0, 6.29); ctx.fill();
+    ctx.fillStyle = `rgba(255,230,150,${0.6 * fl})`;
+    ctx.beginPath(); ctx.ellipse(tx, ty - 8, 2, 4 * fl, 0, 0, 6.29); ctx.fill();
   }
   // ---- loot on the floor ----
   for (const l of loot) {
@@ -1252,6 +1305,14 @@ function draw() {
   vig.addColorStop(0, 'rgba(0,0,0,0)'); vig.addColorStop(1, 'rgba(0,0,0,0.45)');
   ctx.fillStyle = vig; ctx.fillRect(0, 0, W, H);
   if (trauma > 0.05) { ctx.fillStyle = `rgba(80,0,0,${trauma * 0.15})`; ctx.fillRect(0, 0, W, H); }
+  // dust motes — only near the hero's torchlight, subtle
+  for (const m of motes) {
+    const mx = m.x - camX, my = m.y - camY;
+    if (mx < 0 || mx > W || my < 0 || my > H) continue;
+    const tw = 0.4 + Math.sin(performance.now() / 700 + m.ph) * 0.3;
+    ctx.fillStyle = `rgba(255,220,160,${tw * 0.35})`;
+    ctx.fillRect(mx, my, 2, 2);
+  }
   drawAbilityBar();
   drawHUD();
 }
@@ -1263,7 +1324,7 @@ const ABILITIES = [
   { key: '1', icon: '⚔', name: 'STRIKE', cd: () => me.atkCd, cdMax: () => 18, mana: 0, use: attack },
   { key: '2', icon: '💨', name: 'DASH', cd: () => me.dashCd, cdMax: () => 90, mana: 0, use: dash },
   { key: '3', icon: '✨', name: 'NOVA', cd: () => me.novaCd, cdMax: () => 240, mana: 20, use: nova },
-  { key: '4', icon: '🪝', name: 'HOOK', cd: () => me.hookCd, cdMax: () => 70, mana: 0, use: fireHook }
+  { key: '4', icon: '🪝', name: 'HOOK', hint: 'RMB', cd: () => me.hookCd, cdMax: () => 70, mana: 0, use: fireHook }
 ];
 function drawAbilityBar() {
   if (uiMode !== 'play') return;
@@ -1295,7 +1356,7 @@ function drawAbilityBar() {
     }
     // keybind label
     ctx.fillStyle = '#a08a6a'; ctx.font = 'bold 11px Consolas';
-    ctx.fillText(a.key, x + slot - 9, by + 13);
+    ctx.fillText(a.hint || a.key, x + slot - 9, by + 13);
     ctx.textAlign = 'left';
   });
   // potion chip right of the bar
@@ -1317,7 +1378,7 @@ function drawAbilityBar() {
       NOVA: 'Arcane burst damaging everything around you. Costs 20 mana.',
       HOOK: 'Grapple: latches walls (pulls you) or yanks an enemy to you. Press again to release.'
     }[a.name];
-    const lines = [a.name, desc, 'Key ' + a.key + (a.mana ? ' · ' + a.mana + ' mana' : ''),
+    const lines = [a.name, desc, (a.hint ? 'Right mouse click' : 'Key ' + a.key) + (a.mana ? ' · ' + a.mana + ' mana' : ''),
       cd > 0 ? 'Recharging: ' + (cd / 60).toFixed(1) + 's' : 'READY'];
     ctx.font = '12px Consolas';
     const tw = Math.max(...lines.map(l => ctx.measureText(l).width)) + 16;
