@@ -158,7 +158,7 @@ const mkPlayer = () => ({
   face: 1, frame: 0, ft: 0, moving: false, alive: true, vert: 'side',
   xp: 0, level: 1, xpNext: 60, gold: 0, skillPts: 0,
   atkCd: 0, atkT: 0, atkDir: 0, dashCd: 0, dashT: 0, dashDir: 0, novaCd: 0, hookCd: 0, iT: 0,
-  bag: [], equip: { weapon: null, armor: null, ring: null, helm: null }, eqBonus: { atk: 0, hp: 0, mana: 0 },
+  bag: [], equip: { helm: null, amulet: null, shoulders: null, gloves: null, weapon: null, belt: null, armor: null, boots: null, ring: null }, eqBonus: { atk: 0, hp: 0, mana: 0 },
   potions: 3, comboT: 0, comboStep: 0,
   sk: { might: 0, celerity: 0, sorcery: 0 },
   tree: { cleave: 0, bloodlust: 0, shadowstep: 0, tempest: 0, siphon: 0, ward: 0 },
@@ -371,8 +371,15 @@ const RARITY = [
   { name: 'legendary', c: '#ff8a3d', mult: 2.5 }
 ];
 const ITEMS = [
-  { icon: '⚔', slot: 'weapon', text: 'SWORD' }, { icon: '🛡', slot: 'armor', text: 'ARMOR' },
-  { icon: '💍', slot: 'ring', text: 'RING' }, { icon: '👑', slot: 'helm', text: 'CROWN' }
+  { icon: '⚔', slot: 'weapon', text: 'SWORD', stat: 'atk' },
+  { icon: '🛡', slot: 'armor', text: 'CUIRASS', stat: 'hp' },
+  { icon: '👑', slot: 'helm', text: 'HELM', stat: 'hp' },
+  { icon: '📿', slot: 'amulet', text: 'AMULET', stat: 'mana' },
+  { icon: '🦾', slot: 'shoulders', text: 'PAULDRONS', stat: 'hp' },
+  { icon: '🧤', slot: 'gloves', text: 'GAUNTLETS', stat: 'atk' },
+  { icon: '🪢', slot: 'belt', text: 'BELT', stat: 'hp' },
+  { icon: '🥾', slot: 'boots', text: 'GREAVES', stat: 'hp' },
+  { icon: '💍', slot: 'ring', text: 'RING', stat: 'mana' }
 ];
 function rollLoot(x, y, level) {
   const r = R();
@@ -381,7 +388,7 @@ function rollLoot(x, y, level) {
   // gear!
   const rar = R() < 0.04 ? 3 : R() < 0.16 ? 2 : R() < 0.45 ? 1 : 0;
   const it = ITEMS[Math.floor(R() * ITEMS.length)];
-  const stat = it.slot === 'armor' || it.slot === 'helm' ? 'hp' : it.slot === 'ring' ? 'mana' : 'atk';
+  const stat = it.stat; // each slot has its natural stat (weapon/gloves=ATK, armor/helm/belt/boots/shoulders=HP, amulet/ring=MANA)
   const bonus = Math.ceil(rar * 4 + (1 + Math.floor(R() * (2 + level * 2))) * (stat === 'atk' ? 3 : stat === 'hp' ? 4 : 2));
   loot.push({
     kind: 'gear', x, y, rar, slot: it.slot, icon: it.icon, stat, bonus,
@@ -697,28 +704,58 @@ function renderPanels() {
  if (cEl) cEl.style.display = charOpen ? 'block' : 'none';
  if (bEl) bEl.style.display = bagOpen ? 'block' : 'none';
  if (charOpen && cEl) {
-   const slotBox = (slot, label) => {
+   const slotBox = (slot, label, icon) => {
      const it = me.equip[slot];
      const c = it ? RARITY[it.rar].c : '#3a3a3a';
-     return `<div style="border:2px solid ${c};border-radius:10px;padding:8px;width:96px;height:96px;text-align:center;cursor:pointer;background:#0a0705"
-       onclick="unequipItem('${slot}')" title="click to unequip">
-       <div style="font-size:30px">${it ? it.icon : '·'}</div>
-       <div style="color:${it ? c : '#555'};font-size:10px;margin-top:4px">${it ? it.name : label}</div>
-       ${it ? `<div style="color:#9ab;font-size:10px">+${it.bonus} ${({ atk: 'ATK', hp: 'HP', mana: 'MANA' })[it.stat]}</div>` : ''}</div>`;
+     return `<div style="border:2px solid ${c};border-radius:10px;width:78px;height:78px;text-align:center;cursor:pointer;background:linear-gradient(180deg,#120c08,#080504);box-shadow:${it ? '0 0 12px ' + c + '55' : 'inset 0 0 8px #000'}"
+       onclick="unequipItem('${slot}')" title="${it ? it.name + ' — click to unequip' : label + ' (empty) — click to unequip'}">
+       <div style="font-size:24px;margin-top:6px;filter:${it ? 'drop-shadow(0 0 4px ' + c + ')' : 'grayscale(1) opacity(0.3)'}">${it ? it.icon : icon}</div>
+       <div style="color:${it ? c : '#4a4038'};font-size:9px;margin-top:3px;letter-spacing:0.5px">${it ? it.name : label}</div>
+       ${it ? `<div style="color:#9ab;font-size:10px;font-weight:bold">+${it.bonus} ${({ atk: 'ATK', hp: 'HP', mana: 'MANA' })[it.stat]}</div>` : `<div style="color:#332a22;font-size:9px">empty</div>`}</div>`;
    };
-   cEl.innerHTML = `<div style="position:fixed;top:60px;left:12px;border:2px solid #6a4a2a;border-radius:14px;padding:14px;background:rgba(10,6,5,0.96);width:270px;z-index:8;box-shadow:0 0 40px #000">
-     <div style="color:#e8a33d;font-weight:bold">CHARACTER <span style="color:#766;font-size:11px">(C closes)</span></div>
-     <div style="color:#c9b8a0;font-size:12px;margin:6px 0">LEVEL ${me.level} KNIGHT</div>
-     <div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0">
-       ${slotBox('weapon', 'WEAPON')}${slotBox('armor', 'ARMOR')}${slotBox('ring', 'RING')}${slotBox('helm', 'HELM')}
+   const mkEquip = () => me.equip;
+   const s = (k) => me.equip[k];
+   const sumStat = (st) => { let v = 0; for (const k in me.equip) { const it = me.equip[k]; if (it && it.stat === st) v += it.bonus; } return v; };
+   cEl.innerHTML = `<div style="position:fixed;top:50px;left:12px;border:2px solid #6a4a2a;border-radius:14px;padding:14px;background:linear-gradient(160deg,rgba(16,10,6,0.97),rgba(6,4,3,0.97));width:330px;z-index:8;box-shadow:0 0 40px #000, inset 0 0 30px rgba(120,70,20,0.06)">
+     <div style="color:#e8a33d;font-weight:bold;letter-spacing:2px;text-align:center">⚔ CHARACTER ⚔ <span style="color:#766;font-size:11px;letter-spacing:0">(C closes)</span></div>
+     <div style="color:#c9b8a0;font-size:12px;text-align:center;margin:4px 0 10px">LEVEL ${me.level} KNIGHT · ${me.gold} 🪙</div>
+     <div style="display:grid;grid-template-columns:84px 100px 84px;gap:6px;justify-content:center;align-items:center;margin-bottom:10px">
+       <div></div>
+       ${slotBox('helm', 'HELM', '👑')}
+       <div></div>
+       ${slotBox('amulet', 'AMULET', '📿')}
+       <div style="width:100px;height:120px;border:2px solid #4a3a20;border-radius:12px;background:radial-gradient(ellipse at 50% 30%,#1c1410,#0a0605);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center">
+         <div style="font-size:34px">🛡</div>
+         <div style="color:#7a6a50;font-size:10px;margin-top:4px">THE KNIGHT</div>
+         <div style="color:#e8a33d;font-size:14px;font-weight:bold">Lv ${me.level}</div>
+       </div>
+       <div></div>
+       ${slotBox('shoulders', 'SHOULDER', '🦾')}
+       <div></div>
+       ${slotBox('gloves', 'GLOVES', '🧤')}
+       <div></div>
+       <div></div>
+       ${slotBox('weapon', 'WEAPON', '⚔')}
+       <div></div>
+       ${slotBox('belt', 'BELT', '🪢')}
+       <div></div>
+       ${slotBox('armor', 'ARMOR', '🛡')}
+       <div></div>
+       ${slotBox('boots', 'BOOTS', '🥾')}
+       <div></div>
+       <div></div>
+       ${slotBox('ring', 'RING', '💍')}
+       <div></div>
      </div>
-     <div style="color:#9ab;font-size:12px;line-height:1.7">
-       ❤ HP <b style="color:#ff6b6b">${Math.round(me.hp)}/${me.maxhp}</b><br>
-       ✦ MANA <b style="color:#7a8aff">${me.mana | 0}/${me.maxmana}</b><br>
-       ⚔ ATTACK <b style="color:#ffd75a">${22 + me.sk.might * 9 + (me.bonusAtk || 0)}</b><br>
-       🪙 GOLD <b style="color:#ffd75a">${me.gold}</b><br>
-       🧪 POTIONS <b>${me.potions}</b>
-     </div></div>`;
+     <div style="border-top:1px solid #3a2a18;margin-top:6px;padding-top:8px;color:#9ab;font-size:12px;line-height:1.8">
+       <div style="display:flex;justify-content:space-between"><span>❤ HP</span><b style="color:#ff6b6b">${Math.round(me.hp)}/${me.maxhp} <span style="color:#6a5a4a;font-size:10px">(+${sumStat('hp')} gear)</span></b></div>
+       <div style="display:flex;justify-content:space-between"><span>✦ MANA</span><b style="color:#7a8aff">${me.mana | 0}/${me.maxmana} <span style="color:#6a5a4a;font-size:10px">(+${sumStat('mana')} gear)</span></b></div>
+       <div style="display:flex;justify-content:space-between"><span>⚔ ATTACK</span><b style="color:#ffd75a">${22 + me.sk.might * 9 + (me.bonusAtk || 0)} <span style="color:#6a5a4a;font-size:10px">(+${sumStat('atk')} gear)</span></b></div>
+       <div style="display:flex;justify-content:space-between"><span>🧪 POTIONS</span><b>${me.potions}</b></div>
+       <div style="display:flex;justify-content:space-between"><span>💀 KILLS</span><b>${game ? game.kills : 0}</b></div>
+     </div>
+     <div style="color:#665;font-size:10px;margin-top:8px;text-align:center">click a slot to unequip → returns to bag (B)</div>
+   </div>`;
  }
  if (bagOpen && bEl) {
    const cells = me.bag.map((it, i) => `<div style="border:2px solid ${RARITY[it.rar].c};border-radius:8px;width:52px;height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;background:#0a0705"
@@ -731,8 +768,8 @@ function renderPanels() {
      <div style="display:flex;flex-wrap:wrap;gap:6px">${cells.join('')}</div></div>`;
  }
 }
-function toggleChar() { charOpen = !charOpen; if (charOpen) bagOpen = false; renderPanels(); sfx(600, 0.08, 'triangle', 0.06); }
-function toggleBag() { bagOpen = !bagOpen; if (bagOpen) charOpen = false; renderPanels(); sfx(600, 0.08, 'triangle', 0.06); }
+function toggleChar() { charOpen = !charOpen; renderPanels(); sfx(600, 0.08, 'triangle', 0.06); }
+function toggleBag() { bagOpen = !bagOpen; renderPanels(); sfx(600, 0.08, 'triangle', 0.06); }
 
 // ---------- input ----------
 function onKeyDown(e) {
