@@ -274,6 +274,20 @@ function netConnect(cb, tryIdx = 0) {
 function netSend(o) { if (net.on && net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify(o)); }
 setInterval(() => netSend({ t: 'ping' }), 15000);
 
+// ---------- online presence badge (menu) ----------
+function pollOnline() {
+  const el = document.getElementById('onlineBadge');
+  if (!el) return;
+  const httpUrl = SERVER_WS.replace(/^ws/, 'http').replace(/\/ws\/?$/, '') + '/health';
+  fetch(httpUrl).then(r => r.json()).then(d => {
+    const n = d.players || 0, q = d.queue || 0, lm = (d.lobbies || []).length;
+    el.innerHTML = `<span style="color:#8f8">●</span> ${n} knight${n === 1 ? '' : 's'} online${q ? ` · ${q} in queue` : ''}${lm ? ` · ${lm} match${lm === 1 ? '' : 'es'} running` : ''}`;
+  }).catch(() => { el.innerHTML = '<span style="color:#f66">●</span> server offline — solo still works'; });
+}
+setInterval(pollOnline, 5000);
+window.addEventListener('load', pollOnline);
+if (document.readyState !== 'loading') pollOnline();
+
 // ---------- lobby UI ----------
 let uiMode = 'menu';
 function renderLobby(m) {
@@ -1701,4 +1715,5 @@ function loop() { update(); draw(); requestAnimationFrame(loop); }
 
 // START: menu shows; if no menu element exists (legacy embed), start solo
 if (!document.getElementById('menu')) startSolo();
+else netConnect(() => { pollOnline(); }); // passive connect on menu: count me as online
 loop();
