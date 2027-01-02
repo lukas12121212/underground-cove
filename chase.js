@@ -1025,12 +1025,17 @@ let scWidget = null, scOn = false, scVol = 0.14; // WebAudio gain scale
 let musCtx = null, musNodes = [];
 function musicStart() {
   if (scOn) return;
+  // kill any pending stop-timer nodes from a previous cycle first
+  try { musNodes.forEach(n => { try { n.stop && n.stop(); } catch (e) { } }); } catch (e) { }
+  musNodes = [];
   try {
     musCtx = musCtx || new (window.AudioContext || window.webkitAudioContext)();
     if (musCtx.state === 'suspended') musCtx.resume();
     // dark drone: two detuned saws through a low-pass, slow LFO breathing
     const g = musCtx.createGain(); g.gain.value = 0; g.connect(musCtx.destination);
-    g.gain.linearRampToValueAtTime(scVol, musCtx.currentTime + 3); // 3s fade-in
+    g.gain.cancelScheduledValues(musCtx.currentTime);
+    g.gain.setValueAtTime(0, musCtx.currentTime);
+    g.gain.linearRampToValueAtTime(scVol, musCtx.currentTime + 3); // 3s fade-in at consistent quiet volume
     const filt = musCtx.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 220; filt.Q.value = 4;
     filt.connect(g);
     const lfo = musCtx.createOscillator(), lfoG = musCtx.createGain();
