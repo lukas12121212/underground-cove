@@ -1,0 +1,12 @@
+# Render Blueprint for Underground Cove coop server.
+# Deploy this repo on Render: it serves the game files AND the WebSocket
+# relay on the same service — one URL for everything.
+# Build: Repository root = underground-cove
+services:
+  - type: web
+    name: underground-cove
+    runtime: node
+    buildCommand: ""
+    startCommand: node chase-server.cjs
+    plan: free
+    healthCheckPath: /health

@@ -223,8 +223,10 @@ function netConnect(cb, tryIdx = 0) {
     ws.onmessage = ev => {
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       switch (m.t) {
-        case 'welcome': net.id = m.id; if (net.wantCoop) netSend({ t: 'room', room: net.room, name: net.name }); break;
+        case 'welcome': net.id = m.id; if (net.wantCoop) netSend({ t: 'queue', size: net.size || 4, pid: net.pid, name: net.name, code: net.code || 'COVE' }); break;
         case 'room': net.room = m.room; net.host = m.host; renderLobby(m); break;
+        case 'queued': renderQueue(m); break;
+        case 'cancelled': { const el = document.getElementById('lobby'); if (el) { el.style.display = 'none'; el.innerHTML = ''; } break; }
         case 'start': if (uiMode !== 'play') beginRun(m.level || 0, m.seed, true); break;
         case 'peer':
           net.peers.set(m.id, { x: m.x, y: m.y, hp: m.hp, alive: m.alive, frame: 0, ft: 0, face: m.face || 1, moving: m.moving, name: m.name || 'knight', atkT: 0, atkDir: m.aim || 0 });
@@ -262,13 +264,42 @@ function renderLobby(m) {
  </div>`;
   if (m.host) document.getElementById('goBtn').onclick = () => netSend({ t: 'start' });
 }
+function renderQueue(m) {
+  const el = document.getElementById('lobby');
+  if (!el) return;
+  el.style.display = 'flex';
+  el.innerHTML = `<div style="border:2px solid #8a5a2a;border-radius:14px;padding:18px 22px;max-width:440px;margin:0 auto;background:rgba(12,8,10,0.94);box-shadow:0 0 40px #000a;text-align:center">
+    <div style="color:#e8a33d;font-weight:bold;letter-spacing:2px">⚔ IN QUEUE ⚔</div>
+    <div style="color:#c9b8a0;margin-top:10px">Position <b style="color:#ffd27a;font-size:20px">${m.pos}</b> of party size <b>${m.size}</b></div>
+    <div style="color:#7a6a5a;margin-top:6px;font-size:12px">${m.need > 0 ? 'waiting for ' + m.need + ' more knight' + (m.need > 1 ? 's' : '') + '...' : 'starting...'}</div>
+    <div style="margin:14px auto 4px;width:220px;height:8px;background:#1a1208;border:1px solid #4a3520;border-radius:5px;overflow:hidden">
+      <div style="width:${Math.min(100, (m.size - m.need) / m.size * 100)}%;height:100%;background:linear-gradient(90deg,#8a5a1a,#e8a33d);transition:width .4s"></div>
+    </div>
+    <button onclick="cancelQueue()" style="margin-top:16px;font-family:inherit;background:#2a0a0a;color:#ff7a6a;border:2px solid #7a2a2a;border-radius:10px;padding:9px 26px;cursor:pointer;letter-spacing:1px">✖ CANCEL</button>
+    <div style="color:#665;margin-top:10px;font-size:11px">the match starts when the party is full (or after 20s with 2+)</div>
+ </div>`;
+}
+function cancelQueue() {
+  netSend({ t: 'cancel' });
+  net.wantCoop = false;
+  const el = document.getElementById('lobby');
+  if (el) { el.style.display = 'none'; el.innerHTML = ''; }
+  document.getElementById('menu').style.display = 'flex';
+  say('Left the queue', 2000);
+}
 function joinRoom(code) {
   net.name = 'knight' + ((R() * 90 + 10) | 0);
-  net.room = (code || 'COVE').toUpperCase().slice(0, 6);
   net.wantCoop = true;
-  net.size = window.PARTY_SIZE || 4; // party size for the lobby display (2 or 4)
-  net.connecting = false; // allow a fresh dial even if an earlier attempt is pending
-  netConnect(() => { netSend({ t: 'room', room: net.room, name: net.name, size: net.size }); say('Entering the dungeon code ' + net.room + '...', 3000); });
+  net.size = window.PARTY_SIZE || 4;
+  net.code = (code || 'COVE').toUpperCase().slice(0, 6); // optional private code
+  // browser fingerprint for the server's one-slot-per-browser dedup
+  net.pid = localStorage.getItem('covePid') || ('p' + R().toString(36).slice(2, 9) + Date.now().toString(36));
+  localStorage.setItem('covePid', net.pid);
+  net.connecting = false;
+  netConnect(() => {
+    netSend({ t: 'queue', size: net.size, pid: net.pid, name: net.name, code: net.code });
+    say('Joining the queue (' + net.size + 'er party)...', 2500);
+  });
 }
 
 // ---------- start ----------
