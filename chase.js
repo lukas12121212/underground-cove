@@ -74,6 +74,7 @@ const FILES = [
   'enemy-death-1.png', 'enemy-death-2.png', 'enemy-death-3.png', 'enemy-death-4.png', 'enemy-death-5.png',
   'floor_1.png', 'floor_2.png', 'floor_3.png', 'floor_4.png', 'floor_5.png', 'floor_6.png', 'floor_7.png', 'floor_8.png',
   'wall_mid.png', 'wall_top_mid.png', 'wall_left.png', 'wall_right.png', 'wall_top_left.png', 'wall_top_right.png',
+  'wall_edge_left.png', 'wall_edge_right.png', 'wall_edge_mid_left.png', 'wall_edge_mid_right.png',
   'column.png', 'column_wall.png', 'crate.png', 'skull.png',
   'wall_banner_red.png', 'wall_banner_blue.png', 'wall_banner_green.png',
   'wall_fountain_mid_red_anim_f0.png', 'wall_fountain_mid_red_anim_f1.png', 'wall_fountain_mid_red_anim_f2.png',
@@ -1067,7 +1068,11 @@ function sfx(f, d, type = 'square', v = 0.1) {
     o.connect(g).connect(AC.destination); o.start(); o.stop(AC.currentTime + d);
   } catch (e) { }
 }
-function burst(x, y, c, n) { for (let i = 0; i < n; i++) { const a = R() * 6.28, s = R() * 3; particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 18 + R() * 18, c }); } }
+function burst(x, y, c, n) {
+  // PERF: cap particles — big fights used to spawn hundreds of squares
+  if (particles.length > 250) particles.splice(0, particles.length - 250);
+  for (let i = 0; i < n; i++) { const a = R() * 6.28, s = R() * 3; particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 18 + R() * 18, c }); }
+}
 function ring(x, y, r0, vr, maxR, color, width = 3) { rings.push({ x, y, r: r0, vr, maxR, c: color, w: width }); }
 function float(x, y, text, c) { floats.push({ x, y, text, c, life: 50 }); }
 function shakeAdd(n) { shake = Math.min(shake + n, 14); trauma = Math.min(1, trauma + n / 14); }
@@ -1146,12 +1151,18 @@ function update() {
   pickupCheck();
 
   // ENEMIES — Diablo packs: chase when in line of sight, attack in melee
+  // PERF: losCache memoizes line-of-sight per enemy (Bresenham was the hot path)
+  const losCache = new Map();
   for (const e of enemies) {
     if (!e.alive) continue;
     if (e.hitFlash > 0) e.hitFlash--;
     if (e.stun > 0) { e.stun--; continue; }
     const d = Math.hypot(me.x - e.x, me.y - e.y);
-    const seen = d < 210 && hasLos(e.x, e.y, me.x, me.y) && game.t > 120; // 2s spawn grace
+    let seen = losCache.get(e);
+    if (seen === undefined) {
+      seen = d < 210 && hasLos(e.x, e.y, me.x, me.y) && game.t > 120; // 2s spawn grace
+      losCache.set(e, seen);
+    }
     if (seen) {
       const ang = Math.atan2(me.y - e.y, me.x - e.x);
       if (e.ranged) {
@@ -1255,11 +1266,14 @@ function update() {
   // net: broadcast state
   netSend({ t: 'state', x: Math.round(me.x), y: Math.round(me.y), hp: Math.round(me.hp), alive: me.alive, face: me.face, moving: me.moving, aim: Math.round(aimAngle * 100) / 100, atkT: me.atkT });
 
-  // camera follows me (coop: follow the party centroid)
+  // camera follows me, CLAMPED to the map — the void behind map edges
+  // (black rectangles) never enters the frame
   let fx = me.x, fy = me.y;
   if (net.peers.size) { let sx = me.x, sy = me.y, n = 1; for (const p of net.peers.values()) { sx += p.x; sy += p.y; n++; } fx = sx / n; fy = sy / n; }
-  camX += (fx - W / 2 - camX) * 0.1;
-  camY += (fy - H / 2 - camY) * 0.1;
+  const maxX = MW * TS - W / 2, maxY = MH * TS - H / 2;
+  const cx = Math.max(W / 2, Math.min(maxX, fx)), cy = Math.max(H / 2, Math.min(maxY, fy));
+  camX += (cx - W / 2 - camX) * 0.1;
+  camY += (cy - H / 2 - camY) * 0.1;
   shake *= 0.86; trauma *= 0.92;
   // dust motes drift
   for (const m of motes) { m.x += m.vx; m.y += m.vy; if (m.y < 0) m.y = MH * TS; if (m.x < 0) m.x = MW * TS; if (m.x > MW * TS) m.x = 0; }
@@ -1298,18 +1312,24 @@ function draw() {
     const t = map[y]?.[x]; if (t === undefined) continue;
     const px = x * TS - camX, py = y * TS - camY;
     if (t === 1) {
-      // WALL — real 0x72 stone tiles with auto-tiling by neighbors.
-      // Out-of-bounds counts as wall so border rows still get their caps.
+      // WALL — 0x72 autotiling: the row ABOVE floor shows the wall FACE
+      // (wall_mid with top cap), rows deep in the mass show the dark TOP.
+      // Out-of-bounds counts as wall.
       const tile = (yy, xx) => (yy < 0 || xx < 0 || yy >= MH || xx >= MW) ? 1 : map[yy][xx];
-      const topOpen = tile(y - 1, x) !== 1, leftOpen = tile(y, x - 1) !== 1, rightOpen = tile(y, x + 1) !== 1;
-      let wf = 'wall_mid.png';
-      if (topOpen) wf = leftOpen ? 'wall_top_left.png' : rightOpen ? 'wall_top_right.png' : 'wall_top_mid.png';
-      else if (leftOpen) wf = 'wall_left.png';
-      else if (rightOpen) wf = 'wall_right.png';
-      const wim = SPR[wf];
+      const belowIsFloor = tile(y + 1, x) !== 1; // this row faces the room
+      const leftFloor = tile(y, x - 1) !== 1, rightFloor = tile(y, x + 1) !== 1;
+      let wf;
+      if (belowIsFloor) {
+        // face row: front of the wall the player sees
+        wf = leftFloor ? 'wall_edge_left.png' : rightFloor ? 'wall_edge_right.png' : 'wall_mid.png';
+      } else {
+        // interior of the wall mass: dark top
+        wf = leftFloor ? 'wall_edge_mid_left.png' : rightFloor ? 'wall_edge_mid_right.png' : 'wall_top_mid.png';
+      }
+      const wim = SPR[wf] || SPR['wall_mid.png'];
       if (wim && wim.complete && wim.naturalWidth) {
         ctx.drawImage(wim, px, py, TS, TS);
-        if (map[y + 1]?.[x] !== 1) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(px, py + TS, TS, 6); }
+        if (belowIsFloor) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(px, py + TS, TS, 6); }
       } else {
         ctx.fillStyle = '#12101a'; ctx.fillRect(px, py, TS, TS);
       }
@@ -1636,12 +1656,10 @@ function drawAbilityBar() {
   });
   // potion chip right of the bar
   const px2 = bx + totalW + 14;
-  ctx.fillStyle = 'rgba(8,5,4,0.85)'; ctx.fillRect(px2, by, slot - 8, slot - 8);
-  ctx.strokeStyle = '#4a1a2a'; ctx.strokeRect(px2 + 1, by + 1, slot - 10, slot - 10);
-  ctx.font = '20px Consolas'; ctx.textAlign = 'center';
+  ctx.font = '18px Consolas'; ctx.textAlign = 'center';
   ctx.fillStyle = me.potions > 0 ? '#ff6b8a' : '#5a5048';
-  ctx.fillText('🧪', px2 + (slot - 8) / 2, by + (slot - 8) / 2 + 8);
-  if (me.potions > 0) { ctx.fillStyle = '#ffd0da'; ctx.font = 'bold 10px Consolas'; ctx.fillText(me.potions, px2 + (slot - 8) / 2, by + slot - 12); }
+  ctx.fillText('🧪', px2 + 18, by + slot / 2 + 4);
+  if (me.potions > 0) { ctx.fillStyle = '#ffd0da'; ctx.font = 'bold 10px Consolas'; ctx.fillText(me.potions, px2 + 18, by + slot - 6); }
   ctx.textAlign = 'left';
   // tooltip on hover — Diablo interface control
   if (hoverAbility >= 0) {
@@ -1691,9 +1709,10 @@ function drawPlayer(p, isMe) {
   // shadow
   ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.ellipse(px, py + 2, 11, 4, 0, 0, 6.29); ctx.fill();
   if (im && im.complete && im.naturalWidth) {
-    const sc = 48 / im.naturalHeight, w = im.naturalWidth * sc;
-    // ANCHOR: draw at the FIRST frame's footprint so width never jumps
-    const cw = (canon.complete && canon.naturalWidth ? canon.naturalWidth : im.naturalWidth) * (48 / (canon.naturalHeight || im.naturalHeight));
+    // generated sheets carry big empty margins — draw the sprite LARGER
+    // (56px) and overdraw the margin: the knight reads crisp at game size
+    const H0 = 56, sc = H0 / im.naturalHeight, w = im.naturalWidth * sc;
+    const cw = (canon.complete && canon.naturalWidth ? canon.naturalWidth : im.naturalWidth) * (H0 / (canon.naturalHeight || im.naturalHeight));
     const dx = px - cw / 2, ox = (cw - w) / 2; // center the actual frame inside the anchor box
     ctx.save();
     // slash arcs — layered crescent in swing direction
@@ -1711,14 +1730,21 @@ function drawPlayer(p, isMe) {
     }
     // flip only the SIDE view — front/back views face the camera and must not mirror
     if (p.face < 0 && p.vert === 'side') { ctx.translate(px, 0); ctx.scale(-1, 1); ctx.translate(-px, 0); }
-    ctx.drawImage(im, dx + ox, py - 48, w, 48);
+    ctx.drawImage(im, dx + ox, py - H0, w, H0);
     ctx.restore();
   }
   if (!isMe) { ctx.strokeStyle = '#e8a33d'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(px, py, 13, 6, 0, 0, 6.29); ctx.stroke(); }
 }
+let hudLast = '', hudT = 0;
 function drawHUD() {
+  // PERFORMANCE: HUD-Rebuild jede Frame (60x/s DOM churn) verursacht Lag —
+  // nur 10x/s und nur bei tatsächlichem Textwechsel schreiben
+  if (++hudT % 6 !== 0) return;
   const xpPct = (me.xp / me.xpNext * 100).toFixed(1);
   const alive = me.alive ? Math.max(0, me.hp | 0) : '☠';
+  const sig = alive + '|' + Math.round(me.hp) + '|' + (me.mana | 0) + '|' + me.level + '|' + me.gold + '|' + me.potions + '|' + me.skillPts + '|' + (me.comboStep) + '|' + net.peers.size;
+  if (sig === hudLast) return;
+  hudLast = sig;
   const bar = (w, pct, bg, border, fill) => `<div style="width:${w}px;height:10px;background:${bg};border:1px solid ${border};border-radius:5px;box-shadow:inset 0 1px 3px #000a"><div style="width:${pct}%;height:100%;background:${fill};border-radius:5px;box-shadow:0 0 6px ${fill}88"></div></div>`;
   HUD.innerHTML = `
  <div style="background:linear-gradient(160deg,rgba(14,9,6,0.92),rgba(6,4,3,0.92));border:1px solid #4a3520;border-radius:12px;padding:10px 14px;box-shadow:0 4px 24px #000c, inset 0 0 20px rgba(120,70,20,0.05)">
