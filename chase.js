@@ -573,6 +573,16 @@ function rollLoot(x, y, level) {
 // equipping swaps the old one back into the bag.
 // ============================================================
 function itemScore(it) { return it ? it.bonus : -1; }
+// LEGENDARY POWERS: each equipped LEGENDARY (rar 3) item carries hidden powers —
+// +8% crit chance and +3 HP heal per crit, stacking per legendary piece.
+function legendaryCritBonus() {
+  let n = 0; for (const s in me.equip) { const it = me.equip[s]; if (it && it.rar === 3) n++; }
+  return n * 0.08;
+}
+function legendaryHealOnCrit() {
+  let n = 0; for (const s in me.equip) { const it = me.equip[s]; if (it && it.rar === 3) n++; }
+  return n * 3;
+}
 function equipItem(bagIdx) {
   const it = me.bag[bagIdx];
   if (!it) return;
@@ -584,6 +594,16 @@ function equipItem(bagIdx) {
   float(me.x, me.y - 40, it.name + ' equipped', RARITY[it.rar || 0].c);
   sfx(1200, 0.15, 'triangle', 0.1);
   renderPanels(); // live-update open C/B panels
+}
+function dropBagItem(i) {
+  const it = me.bag[i];
+  if (!it) return;
+  me.bag.splice(i, 1);
+  // dropped on the ground as real loot — pick it back up by walking over it
+  loot.push({ kind: 'gear', x: me.x + (R() - .5) * 40, y: me.y + 20 + (R() - .5) * 20, rar: it.rar || 0, slot: it.slot, icon: it.icon, stat: it.stat, bonus: it.bonus, dropT: performance.now(), name: it.name });
+  float(me.x, me.y - 30, it.name + ' dropped', '#c9b8a0');
+  sfx(500, 0.12, 'triangle', 0.06);
+  if (bagOpen) renderPanels();
 }
 function unequipItem(slot) {
   const it = me.equip[slot];
@@ -690,9 +710,15 @@ function attack() {
   if (me.comboT > 0) me.comboStep = Math.min(2, me.comboStep + 1); else me.comboStep = 0;
   me.comboT = 72;
   const finisher = me.comboStep === 2;
-  const crit = R() < 0.1 + me.sk.might * 0.05;
+  // LEGENDARY: each equipped legendary adds +8% crit chance
+  const crit = R() < 0.1 + me.sk.might * 0.05 + legendaryCritBonus();
   let dmg = (22 + me.sk.might * 9 + (me.bonusAtk || 0)) * [1, 1.35, 2.1][me.comboStep];
-  if (crit) dmg *= 1.8;
+  if (crit) {
+    dmg *= 1.8;
+    // LEGENDARY: each equipped legendary heals +3 HP on crit
+    const heal = legendaryHealOnCrit();
+    if (heal && me.hp < me.maxhp) { me.hp = Math.min(me.maxhp, me.hp + heal); float(me.x, me.y - 44, '+' + heal + ' ✦', '#6aef8a'); }
+  }
   const arc = finisher && me.tree.cleave ? 2.6 : 1.5;
   const reach = 52 + me.sk.might * 4;
   const targets = enemiesInArc(reach, arc, me.x, me.y, aimAngle);
@@ -979,14 +1005,15 @@ function renderPanels() {
    const cells = me.bag.map((it, i) => {
      const im = ICONS[it.icon];
      const pic = im && im.complete && im.naturalWidth ? `<img src="assets/${it.icon}" style="width:28px;height:28px;object-fit:contain">` : `<span style="font-size:20px">${it.icon}</span>`;
-     return `<div style="border:2px solid ${RARITY[it.rar || 0].c};border-radius:8px;width:52px;height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;background:#0a0705"
-     onclick="equipItem(${i})" title="${it.name} +${it.bonus} ${({ atk: 'ATK', hp: 'HP', mana: 'MANA' })[it.stat]} — click to equip">
-     ${pic}<span style="font-size:9px;color:${RARITY[it.rar || 0].c}">+${it.bonus}</span></div>`;
+     return `<div style="position:relative;border:2px solid ${RARITY[it.rar || 0].c};border-radius:8px;width:52px;height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;background:#0a0705"
+     onclick="equipItem(${i})" title="${it.name} +${it.bonus} ${({ atk: 'ATK', hp: 'HP', mana: 'MANA' })[it.stat]}${it.rar === 3 ? ' · LEGENDARY: +8% crit, +3 HP on crit' : ''} — click to equip">
+     ${pic}<span style="font-size:9px;color:${RARITY[it.rar || 0].c}">+${it.bonus}</span>
+     <span onclick="event.stopPropagation();dropBagItem(${i})" style="position:absolute;top:-6px;right:-6px;width:16px;height:16px;border-radius:50%;background:#2a1410;border:1px solid #6a4a2a;color:#c9a;font-size:9px;line-height:14px;text-align:center;cursor:pointer" title="drop on the ground">↓</span></div>`;
    });
    while (cells.length < 12) cells.push('<div style="border:1px solid #2a2018;border-radius:8px;width:52px;height:52px;background:#060403"></div>');
    bEl.innerHTML = `<div style="position:fixed;top:60px;right:12px;border:2px solid #6a4a2a;border-radius:14px;padding:14px;background:rgba(10,6,5,0.96);width:300px;z-index:8;box-shadow:0 0 40px #000">
      <div style="color:#e8a33d;font-weight:bold">BAG ${me.bag.length}/24 <span style="color:#766;font-size:11px">(B closes)</span></div>
-     <div style="color:#866;font-size:11px;margin:4px 0 8px">click an item to equip it (swaps with what you wear)</div>
+     <div style="color:#866;font-size:11px;margin:4px 0 8px">click = equip · ↓ = drop on the ground</div>
      <div style="display:flex;flex-wrap:wrap;gap:6px">${cells.join('')}</div></div>`;
  }
 }
