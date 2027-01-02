@@ -71,12 +71,21 @@ const FILES = [
   'necromancer_anim_f0.png', 'necromancer_anim_f1.png', 'necromancer_anim_f2.png', 'necromancer_anim_f3.png',
   'imp_idle_anim_f0.png', 'imp_idle_anim_f1.png', 'imp_idle_anim_f2.png', 'imp_idle_anim_f3.png',
   'imp_run_anim_f0.png', 'imp_run_anim_f1.png', 'imp_run_anim_f2.png', 'imp_run_anim_f3.png',
-  'enemy-death-1.png', 'enemy-death-2.png', 'enemy-death-3.png', 'enemy-death-4.png', 'enemy-death-5.png'
+  'enemy-death-1.png', 'enemy-death-2.png', 'enemy-death-3.png', 'enemy-death-4.png', 'enemy-death-5.png',
+  'floor_1.png', 'floor_2.png', 'floor_3.png', 'floor_4.png', 'floor_5.png', 'floor_6.png', 'floor_7.png', 'floor_8.png',
+  'wall_mid.png', 'wall_top_mid.png', 'wall_left.png', 'wall_right.png', 'wall_top_left.png', 'wall_top_right.png',
+  'column.png', 'column_wall.png', 'crate.png', 'skull.png',
+  'wall_banner_red.png', 'wall_banner_blue.png', 'wall_banner_green.png',
+  'wall_fountain_mid_red_anim_f0.png', 'wall_fountain_mid_red_anim_f1.png', 'wall_fountain_mid_red_anim_f2.png',
+  'wall_fountain_basin_red_anim_f0.png', 'wall_fountain_basin_red_anim_f1.png', 'wall_fountain_basin_red_anim_f2.png',
+  'chest_empty_open_anim_f0.png', 'chest_empty_open_anim_f1.png', 'chest_empty_open_anim_f2.png',
+  'floor_spikes_anim_f0.png', 'floor_spikes_anim_f1.png', 'floor_spikes_anim_f2.png', 'floor_spikes_anim_f3.png',
+  'floor_stairs.png'
 ];
 FILES.forEach(n => { const i = new Image(); i.src = 'assets/' + n; SPR[n] = i; });
 
 // ---------- ambience: torches on walls, floor decals, dust motes ----------
-let torches = [], decals = [], motes = [];
+let torches = [], decals = [], motes = [], props = [];
 function genAmbience() {
   torches = []; decals = []; motes = [];
   for (const r of rooms) {
@@ -91,6 +100,22 @@ function genAmbience() {
     }
   }
   for (let k = 0; k < 40; k++) motes.push({ x: R() * MW * TS, y: R() * MH * TS, vx: (R() - .5) * 0.15, vy: -0.05 - R() * 0.12, ph: R() * 6.28 });
+  // PROPS: fountains (animated), banners on walls, crates & columns in rooms
+  props = [];
+  for (const r of rooms) {
+    if (r.w >= 7 && R() < 0.6) {
+      const fx = Math.floor(r.x + r.w / 2), fy = r.y;
+      if (map[fy - 1]?.[fx] === 1 && map[fy][fx] === 0) props.push({ kind: 'fountain', x: fx, y: fy, c: ['red', 'red', 'blue', 'green'][Math.floor(R() * 4)] });
+    }
+    for (let x = r.x - 1; x <= r.x + r.w; x++) {
+      if (map[r.y - 1]?.[x] === 1 && map[r.y]?.[x] === 0 && R() < 0.25)
+        props.push({ kind: 'banner', x, y: r.y - 1, c: ['red', 'blue', 'green'][Math.floor(R() * 3)] });
+    }
+    for (let k = 0; k < Math.floor(r.w * r.h * 0.04); k++) {
+      const xx = r.x + 1 + Math.floor(R() * (r.w - 2)), yy = r.y + 1 + Math.floor(R() * (r.h - 2));
+      if (map[yy]?.[xx] === 0) props.push({ kind: R() < 0.5 ? 'crate' : 'column', x: xx, y: yy });
+    }
+  }
 }
 
 // ---------- seeded rng (same seed = same dungeon for all coop players) ----------
@@ -1258,22 +1283,21 @@ function draw() {
     const t = map[y]?.[x]; if (t === undefined) continue;
     const px = x * TS - camX, py = y * TS - camY;
     if (t === 1) {
-      // WALL — stone blocks: dark face + brick pattern + lit top lip
-      const h = (x * 2654435761 ^ y * 40503) & 7;
-      const v = 0.8 + (h / 7) * 0.4;
-      const base = 22 * v | 0, g2 = 18 * v | 0, b = 30 * v | 0;
-      ctx.fillStyle = `rgb(${base},${g2},${b})`; ctx.fillRect(px, py, TS, TS);
-      // brick mortar lines: two rows, offset half-brick
-      ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(px, py + TS / 2 + 0.5); ctx.lineTo(px + TS, py + TS / 2 + 0.5);
-      const off = (y & 1) ? TS / 2 : 0;
-      ctx.moveTo(px + ((off + TS / 2) % TS) + 0.5, py); ctx.lineTo(px + ((off + TS / 2) % TS) + 0.5, py + TS / 2);
-      ctx.moveTo(px + (off ? TS / 4 + 0.5 : TS * 0.75 + 0.5), py + TS / 2); ctx.lineTo(px + (off ? TS / 4 + 0.5 : TS * 0.75 + 0.5), py + TS);
-      ctx.stroke();
-      // lit top edge (torchlight catches it) + dark bottom
-      ctx.fillStyle = 'rgba(160,120,90,0.22)'; ctx.fillRect(px, py, TS, 3);
-      ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(px, py + TS - 3, TS, 3);
+      // WALL — real 0x72 stone tiles with auto-tiling by neighbors.
+      // Out-of-bounds counts as wall so border rows still get their caps.
+      const tile = (yy, xx) => (yy < 0 || xx < 0 || yy >= MH || xx >= MW) ? 1 : map[yy][xx];
+      const topOpen = tile(y - 1, x) !== 1, leftOpen = tile(y, x - 1) !== 1, rightOpen = tile(y, x + 1) !== 1;
+      let wf = 'wall_mid.png';
+      if (topOpen) wf = leftOpen ? 'wall_top_left.png' : rightOpen ? 'wall_top_right.png' : 'wall_top_mid.png';
+      else if (leftOpen) wf = 'wall_left.png';
+      else if (rightOpen) wf = 'wall_right.png';
+      const wim = SPR[wf];
+      if (wim && wim.complete && wim.naturalWidth) {
+        ctx.drawImage(wim, px, py, TS, TS);
+        if (map[y + 1]?.[x] !== 1) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(px, py + TS, TS, 6); }
+      } else {
+        ctx.fillStyle = '#12101a'; ctx.fillRect(px, py, TS, TS);
+      }
     } else if (t === 5) {
       // STAIRS DOWN — glowing descent
       const pul = 0.6 + Math.sin(performance.now() / 300) * 0.25;
@@ -1287,22 +1311,17 @@ function draw() {
       for (let s = 0; s < 3; s++) { ctx.fillStyle = `rgba(140,200,255,${pul * (0.9 - s * 0.25)})`; ctx.fillRect(px + 4 + s * 5, py + 8 + s * 9, TS - 8 - s * 10, 6); }
       ctx.fillStyle = '#8ac8ff'; ctx.font = 'bold 11px Consolas'; ctx.fillText('▲', px + TS / 2 - 4, py + TS - 4);
     } else {
-      // FLOOR — textured stone: base + per-tile variation + bevel edges
-      // deterministic pseudo-variation from tile coords (no per-frame flicker)
-      const h = (x * 73856093 ^ y * 19349663) & 15;
-      const shade = 0.85 + (h / 15) * 0.3;
-      const base = 46 * shade | 0, g2 = 36 * shade | 0, b = 27 * shade | 0;
-      ctx.fillStyle = `rgb(${base},${g2},${b})`; ctx.fillRect(px, py, TS, TS);
-      // slab highlight top-left, shadow bottom-right (beveled stone)
-      ctx.fillStyle = 'rgba(255,225,180,0.06)'; ctx.fillRect(px, py, TS, 2); ctx.fillRect(px, py, 2, TS);
-      ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fillRect(px, py + TS - 2, TS, 2); ctx.fillRect(px + TS - 2, py, 2, TS);
-      // occasional pebble speckle
-      if (h === 3 || h === 11) { ctx.fillStyle = 'rgba(0,0,0,0.15)'; ctx.fillRect(px + 8 + (h & 7), py + 14 + (h & 5), 3, 2); }
-      if (t === 2) { // rubble / bones
-        ctx.fillStyle = '#4a4448';
-        ctx.fillRect(px + 8, py + 12, 8, 4); ctx.fillRect(px + 22, py + 24, 10, 3);
-        ctx.fillStyle = '#5a5458'; ctx.fillRect(px + 16, py + 16, 5, 5);
-        ctx.fillStyle = '#6a6458'; ctx.fillRect(px + 12, py + 26, 4, 3); // a bone
+      // FLOOR — real 0x72 floor tiles, deterministic variant per tile
+      const h = (x * 73856093 ^ y * 19349663) & 7;
+      const fim = SPR['floor_' + (1 + h) + '.png'];
+      if (fim && fim.complete && fim.naturalWidth) {
+        ctx.drawImage(fim, px, py, TS, TS);
+      } else {
+        ctx.fillStyle = '#2e2820'; ctx.fillRect(px, py, TS, TS);
+      }
+      if (t === 2) { // rubble: skull & bones on the tile
+        const sim = SPR['skull.png'];
+        if (sim && sim.complete) ctx.drawImage(sim, px + 10, py + 12, 18, 18);
       }
     }
     // decals sit on the floor layer (cracks / old blood)
@@ -1337,6 +1356,23 @@ function draw() {
     ctx.beginPath(); ctx.ellipse(tx, ty - 6, 4, 8 * fl + 3, 0, 0, 6.29); ctx.fill();
     ctx.fillStyle = `rgba(255,230,150,${0.6 * fl})`;
     ctx.beginPath(); ctx.ellipse(tx, ty - 8, 2, 4 * fl, 0, 0, 6.29); ctx.fill();
+  }
+  // ---- PROPS: fountains (animated), banners, crates, columns ----
+  const animT = Math.floor(performance.now() / 180) % 3; // fountain/chest animation frame
+  for (const p of props) {
+    const ox = p.x * TS - camX, oy = p.y * TS - camY;
+    if (ox < -TS || ox > W + TS || oy < -TS || oy > H + TS) continue;
+    if (p.kind === 'fountain') {
+      const bim = SPR['wall_fountain_basin_' + p.c + '_anim_f' + animT + '.png'], mim = SPR['wall_fountain_mid_' + p.c + '_anim_f' + animT + '.png'];
+      if (mim && mim.complete) ctx.drawImage(mim, ox, oy - TS, TS, TS);   // wall part above
+      if (bim && bim.complete) ctx.drawImage(bim, ox, oy, TS, TS);        // basin on floor row
+    } else if (p.kind === 'banner') {
+      const bim = SPR['wall_banner_' + p.c + '.png'];
+      if (bim && bim.complete) ctx.drawImage(bim, ox, oy, TS, TS);
+    } else {
+      const im = SPR[p.kind === 'crate' ? 'crate.png' : 'column.png'];
+      if (im && im.complete) ctx.drawImage(im, ox, oy + (p.kind === 'column' ? -TS * 0.55 : 2), TS, TS);
+    }
   }
   // ---- loot on the floor ----
   for (const l of loot) {
@@ -1563,9 +1599,11 @@ function drawAbilityBar() {
       // not enough mana tint
       ctx.fillStyle = 'rgba(20,30,80,0.55)'; ctx.fillRect(x + 2, by + 2, slot - 4, slot - 4);
     }
-    // keybind label
-    ctx.fillStyle = '#a08a6a'; ctx.font = 'bold 11px Consolas';
-    ctx.fillText(a.hint || a.key, x + slot - 9, by + 13);
+    // keybind label — only when NOT on cooldown (cooldown count takes the corner)
+    if (cd <= 0) {
+      ctx.fillStyle = '#a08a6a'; ctx.font = 'bold 10px Consolas';
+      ctx.fillText(a.hint || a.key, x + slot - 8, by + 11);
+    }
     ctx.textAlign = 'left';
   });
   // potion chip right of the bar
