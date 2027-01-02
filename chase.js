@@ -688,10 +688,26 @@ function update() {
     if (me.moving) {
       const l = Math.hypot(dx, dy) || 1;
       let spd = me.speed * (1 + me.sk.celerity * 0.06);
-      // dash burst
+      // dash burst — same per-axis wall collision as normal movement
+      // (a dash must never plant you inside a wall; it just moves you faster)
       if (me.dashT > 0) {
         spd *= 2.6;
-        me.x += Math.cos(me.dashDir) * spd; me.y += Math.sin(me.dashDir) * spd;
+        // dash follows held keys; if none held, use the aim direction
+        let ddx, ddy;
+        if (dx || dy) { const dl = Math.hypot(dx, dy) || 1; ddx = dx / dl; ddy = dy / dl; }
+        else { ddx = Math.cos(me.dashDir); ddy = Math.sin(me.dashDir); }
+        const nx = me.x + ddx * spd, ny = me.y + ddy * spd;
+        if (walkable(nx, me.y)) me.x = nx; else me.dashT = 0; // wall: dash stops, you slide along it
+        if (walkable(me.x, ny)) me.y = ny; else me.dashT = 0;
+        // safety net: if somehow inside a wall (edge case), push out to nearest open tile
+        if (solidAt(me.x, me.y)) {
+          for (let r = 1; r <= 4 && solidAt(me.x, me.y); r++) {
+            for (let a = 0; a < 8; a++) {
+              const ax = me.x + Math.cos(a * Math.PI / 4) * r * TS * 0.5, ay = me.y + Math.sin(a * Math.PI / 4) * r * TS * 0.5;
+              if (walkable(ax, ay)) { me.x = ax; me.y = ay; break; }
+            }
+          }
+        }
         // shadowstep: damage on pass
         if (me.tree.shadowstep) for (const e of enemies) if (Math.hypot(e.x - me.x, e.y - me.y) < 26 && !e.dashHit) { e.dashHit = true; damageEnemy(e, 18, '#8a7abf'); }
       } else {
