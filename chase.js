@@ -74,7 +74,7 @@ const R = Math.random;
 // tiles: 0 floor · 1 wall · 2 rubble (walkable) · 5 stairs down
 // ============================================================
 const MW = 72, MH = 56;
-let map = [], stairs = null;
+let map = [], stairs = null, stairsUp = null;
 const rooms = [];
 
 function genDungeon(level, seed) {
@@ -256,6 +256,14 @@ function startLevel(i, seed) {
   enemies = []; loot = []; floats = [];
   const r0 = rooms[0];
   me.x = (r0.cx - 0.5) * TS; me.y = (r0.cy - 0.5) * TS;
+  // STAIRS UP (▲): on floors below the first, spawn next to your arrival —
+  // step on it to go BACK one level (the way you came)
+  if (i > 0) {
+    let ux = r0.x + 1, uy = r0.y;
+    if (map[uy][ux] === 1) ux = r0.x + 2;
+    if (map[uy] && map[uy][ux] === 0) map[uy][ux] = 6;
+    stairsUp = { x: ux * TS + TS / 2, y: uy * TS + TS / 2 };
+  } else stairsUp = null;
   const L = LEVELS[i];
   // BOSS — sleeps in the last room, but OFFSET from the stairs corner
   const last = rooms[rooms.length - 1];
@@ -990,6 +998,14 @@ function update() {
     }
   }
 
+  // STAIRS UP — climb back one level (always allowed)
+  if (stairsUp && me.alive && Math.hypot(me.x - stairsUp.x, me.y - stairsUp.y) < TS * 0.9) {
+    sfx(900, 0.4, 'triangle', 0.2);
+    say('You climb back up...', 2000);
+    startLevel(game.level - 1);
+    return;
+  }
+
   // net: broadcast state
   netSend({ t: 'state', x: Math.round(me.x), y: Math.round(me.y), hp: Math.round(me.hp), alive: me.alive, face: me.face, moving: me.moving, aim: Math.round(aimAngle * 100) / 100, atkT: me.atkT });
 
@@ -1044,6 +1060,12 @@ function draw() {
       ctx.fillStyle = '#12100c'; ctx.fillRect(px, py, TS, TS);
       for (let s = 0; s < 3; s++) { ctx.fillStyle = `rgba(232,163,61,${pul * (0.9 - s * 0.25)})`; ctx.fillRect(px + 4 + s * 5, py + 8 + s * 9, TS - 8 - s * 10, 6); }
       ctx.fillStyle = '#e8a33d'; ctx.font = 'bold 11px Consolas'; ctx.fillText('▼', px + TS / 2 - 4, py + TS - 4);
+    } else if (t === 6) {
+      // STAIRS UP — glowing ascent, back the way you came
+      const pul = 0.6 + Math.sin(performance.now() / 300) * 0.25;
+      ctx.fillStyle = '#12100c'; ctx.fillRect(px, py, TS, TS);
+      for (let s = 0; s < 3; s++) { ctx.fillStyle = `rgba(140,200,255,${pul * (0.9 - s * 0.25)})`; ctx.fillRect(px + 4 + s * 5, py + 8 + s * 9, TS - 8 - s * 10, 6); }
+      ctx.fillStyle = '#8ac8ff'; ctx.font = 'bold 11px Consolas'; ctx.fillText('▲', px + TS / 2 - 4, py + TS - 4);
     } else {
       // floor: dark stone slabs
       // FLOOR — warm worn stone slabs, clearly walkable
