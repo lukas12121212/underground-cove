@@ -1017,60 +1017,44 @@ cv.addEventListener('contextmenu', e => e.preventDefault());
 const SC_API = 'https://w.soundcloud.com/player/?url=';
 const COVE_TRACK = 'https://soundcloud.com/achtball_official/the-drowned-cove-soundtrack';
 const P_OPTS = '&color=%23231d2b&auto_play=true&hide_related=true&show_comments=false&show_user=false&show_reposts=false&visual=false';
-let scWidget = null, scOn = false, scVol = 30;
-function ensureCoveMusic() {
-  if (scWidget) return;
-  const f = document.getElementById('coveMusic');
-  const mk = () => {
-    if (!window.SC || !window.SC.Widget) { say('⚠ SoundCloud API not loaded — check your connection', 3000); return; }
-    scWidget = window.SC.Widget(f);
-    scWidget.bind(window.SC.Widget.Events.READY, () => {
-      try { scWidget.setVolume(scVol); } catch (e) { }
-      if (scOn) { try { scWidget.play(); } catch (e) { } }
-    });
-    if (scOn) { try { scWidget.play(); } catch (e) { } }
-  };
-  if (!f) {
-    const nf = document.createElement('iframe');
-    nf.id = 'coveMusic'; nf.width = '300'; nf.height = '166';
-    nf.scrolling = 'no'; nf.frameBorder = 'no'; nf.allow = 'autoplay';
-    // HIDDEN player: music is controlled with M only — the widget itself
-    // stays invisible (no SoundCloud UI popping over the game)
-    nf.style.cssText = 'position:fixed;bottom:52px;left:12px;width:300px;height:166px;border:0;opacity:0;pointer-events:none;z-index:-1';
-    nf.src = SC_API + encodeURIComponent(COVE_TRACK) + P_OPTS;
-    document.body.appendChild(nf);
-  }
-  // widget API script may load after us — wait for window.SC (max 10s)
-  if (window.SC && window.SC.Widget) mk();
-  else {
-    let waited = 0;
-    const t = setInterval(() => {
-      if (window.SC && window.SC.Widget) { clearInterval(t); mk(); }
-      else if ((waited += 250) > 10000) { clearInterval(t); say('⚠ SoundCloud API not available', 2500); }
-    }, 250);
-  }
+// ---------- BACKGROUND MUSIC — synthesized dark dungeon loop ----------
+// The SoundCloud widget iframe cost real frame time (video decode +
+// cross-frame postMessage) and caused the stutters while streaming.
+// This WebAudio loop costs ~0: two oscillators + slow filter sweep.
+let scWidget = null, scOn = false, scVol = 0.14; // WebAudio gain scale
+let musCtx = null, musNodes = [];
+function musicStart() {
+  if (scOn) return;
+  try {
+    musCtx = musCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (musCtx.state === 'suspended') musCtx.resume();
+    // dark drone: two detuned saws through a low-pass, slow LFO breathing
+    const g = musCtx.createGain(); g.gain.value = 0; g.connect(musCtx.destination);
+    g.gain.linearRampToValueAtTime(scVol, musCtx.currentTime + 3); // 3s fade-in
+    const filt = musCtx.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 220; filt.Q.value = 4;
+    filt.connect(g);
+    const lfo = musCtx.createOscillator(), lfoG = musCtx.createGain();
+    lfo.frequency.value = 0.08; lfoG.gain.value = 90; lfo.connect(lfoG).connect(filt.frequency); lfo.start();
+    const mk = (f, det) => { const o = musCtx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = det; o.connect(filt); o.start(); return o; };
+    // D minor-ish: D1 drone + A1 fifth + occasional D2 octave via detune
+    const o1 = mk(36.7, 0), o2 = mk(36.7, 7), o3 = mk(55, -5);
+    musNodes = [g, filt, lfo, lfoG, o1, o2, o3];
+    scOn = true;
+    say('🎵 dark cove ambient — M to stop', 2200);
+  } catch (e) { }
+}
+function musicStop() {
+  if (!musCtx) return;
+  try {
+    const g = musNodes[0];
+    g.gain.linearRampToValueAtTime(0, musCtx.currentTime + 1.2);
+    setTimeout(() => { musNodes.forEach(n => { try { n.stop && n.stop(); } catch (e) { } }); musNodes = []; }, 1400);
+  } catch (e) { }
+  scOn = false;
 }
 function coveMusicToggle() {
-  ensureCoveMusic();
-  scOn = !scOn;
-  // the widget stays hidden — M just plays/pauses
-  if (scWidget) { try { scOn ? scWidget.play() : scWidget.pause(); scWidget.setVolume(scVol); } catch (e) { } }
-  // sticky volume retries: the widget sometimes ignores setVolume right after play
-  if (scOn) { let t = 0; const tick = () => { try { scWidget.setVolume(scVol); } catch (e) { } if (++t < 5) setTimeout(tick, 600); }; tick(); }
-  say(scOn ? '🎵 THE DROWNED COVE — playing (M to stop)' : '🎵 music off', 1600);
+  if (scOn) musicStop(); else musicStart();
 }
-// AUTOPLAY: music starts (quietly) the moment the run begins — no M needed.
-// Browsers block audible autoplay until user interaction; DESCEND SOLO click
-// counts as one, so start the widget right then.
-function musicStart() {
-  if (scOn) return; // already playing (M pressed earlier)
-  scOn = true;
-  scVol = 18; // background level — the old 30 was too loud over gameplay
-  ensureCoveMusic();
-  if (scWidget) { try { scWidget.setVolume(scVol); scWidget.play(); } catch (e) { } }
-  else { let t = 0; const tick = () => { if (scWidget) { try { scWidget.setVolume(scVol); scWidget.play(); } catch (e) { } } else if (++t < 20) setTimeout(tick, 500); }; tick(); }
-}
-window.addEventListener('error', () => { }, true); // swallow widget cross-frame script errors (line 0:0)
 
 // ---------- audio ----------
 let AC = null;
