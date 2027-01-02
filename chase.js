@@ -19,6 +19,7 @@ window.onerror = function (msg, src, line, col) {
 };
 
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+ctx.imageSmoothingEnabled = false; // crisp pixels when scaling sprites down
 const W = cv.width, H = cv.height;
 const TS = 40;
 
@@ -49,6 +50,8 @@ const FILES = [
   'hero-jump-1.png', 'hero-jump-2.png', 'hero-jump-3.png', 'hero-jump-4.png',
   'hero-walk-down-1.png', 'hero-walk-down-2.png', 'hero-walk-down-3.png', 'hero-walk-down-4.png',
   'hero-walk-up-1.png', 'hero-walk-up-2.png', 'hero-walk-up-3.png', 'hero-walk-up-4.png',
+  'hero-run-down-1.png', 'hero-run-down-2.png', 'hero-run-down-3.png', 'hero-run-down-4.png', 'hero-run-down-5.png', 'hero-run-down-6.png',
+  'hero-run-up-1.png', 'hero-run-up-2.png', 'hero-run-up-3.png', 'hero-run-up-4.png', 'hero-run-up-5.png', 'hero-run-up-6.png',
   'hero-hurt.png', 'hero-crouch.png',
   'skeleton-1.png', 'skeleton-4.png',
   'goblin_idle_anim_f0.png', 'goblin_run_anim_f0.png', 'goblin_run_anim_f1.png', 'goblin_run_anim_f2.png', 'goblin_run_anim_f3.png',
@@ -1249,13 +1252,32 @@ function draw() {
   // ---- peers ----
   for (const p of net.peers.values()) if (p.alive) drawPlayer(p, false);
   if (me.alive) drawPlayer(me, true);
-  // hook rope
+  // hook rope — GET OVER HERE! kunari spear on a glowing chain (Scorpion style)
   if (hook) {
     const hx = hook.x - camX, hy = hook.y - camY, sx = me.x - camX, sy = me.y - 20 - camY;
-    ctx.strokeStyle = 'rgba(185,160,106,0.9)'; ctx.lineWidth = 4;
+    const a = Math.atan2(hy - sy, hx - sx);
+    // chain: alternating dark links with a hot glow running along it
+    ctx.strokeStyle = '#1a1612'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(hx, hy); ctx.stroke();
-    ctx.fillStyle = '#ffe9a0'; ctx.shadowColor = '#ffe9a0'; ctx.shadowBlur = 8;
-    ctx.beginPath(); ctx.arc(hx, hy, 5, 0, 6.29); ctx.fill(); ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(255,120,40,0.5)'; ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 5]); ctx.lineDashOffset = -performance.now() / 12; // energy flows toward the spear
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(hx, hy); ctx.stroke();
+    ctx.setLineDash([]);
+    // kunari spear head: barbed diamond, rotated to flight angle
+    ctx.save(); ctx.translate(hx, hy); ctx.rotate(a);
+    ctx.fillStyle = '#3a3f45'; ctx.shadowColor = '#ff7030'; ctx.shadowBlur = 10;
+    ctx.beginPath(); ctx.moveTo(12, 0); ctx.lineTo(-2, 5); ctx.lineTo(-6, 0); ctx.lineTo(-2, -5); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#ff9a40'; ctx.lineWidth = 1; ctx.stroke();
+    // barbs
+    ctx.strokeStyle = '#565d66'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-2, 5); ctx.lineTo(-7, 9); ctx.moveTo(-2, -5); ctx.lineTo(-7, -9); ctx.stroke();
+    ctx.restore();
+    // muzzle flash at the hand while flying out
+    if (hook.state === 'out' && hook.travel < 30) {
+      ctx.fillStyle = 'rgba(255,180,80,0.8)';
+      ctx.beginPath(); ctx.arc(sx, sy, 7, 0, 6.29); ctx.fill();
+    }
+    ctx.shadowBlur = 0;
   }
   // ---- particles ----
   for (const p of particles) {
@@ -1403,10 +1425,10 @@ function drawPlayer(p, isMe) {
   else if (p.moving) {
     // directional walking: front frames walking down, back frames walking up,
     // side frames (flipped by facing) walking left/right — one knight, 3 views
-    if (p.vert === 'front') files = ['hero-walk-down-1.png', 'hero-walk-down-2.png', 'hero-walk-down-3.png', 'hero-walk-down-4.png'];
-    else if (p.vert === 'back') files = ['hero-walk-up-1.png', 'hero-walk-up-2.png', 'hero-walk-up-3.png', 'hero-walk-up-4.png'];
+    if (p.vert === 'front') files = ['hero-run-down-1.png', 'hero-run-down-2.png', 'hero-run-down-3.png', 'hero-run-down-4.png', 'hero-run-down-5.png', 'hero-run-down-6.png'];
+    else if (p.vert === 'back') files = ['hero-run-up-1.png', 'hero-run-up-2.png', 'hero-run-up-3.png', 'hero-run-up-4.png', 'hero-run-up-5.png', 'hero-run-up-6.png'];
     else files = ['hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png'];
-  } else files = p.vert === 'front' ? ['hero-walk-down-1.png'] : p.vert === 'back' ? ['hero-walk-up-1.png'] : ['hero-idle-1.png', 'hero-idle-2.png', 'hero-idle-3.png', 'hero-idle-4.png'];
+  } else files = p.vert === 'front' ? ['hero-walk-down-1.png', 'hero-walk-down-2.png', 'hero-walk-down-3.png', 'hero-walk-down-4.png'] : p.vert === 'back' ? ['hero-walk-up-1.png', 'hero-walk-up-2.png', 'hero-walk-up-3.png', 'hero-walk-up-4.png'] : ['hero-idle-1.png', 'hero-idle-2.png', 'hero-idle-3.png', 'hero-idle-4.png'];
   const im = SPR[files[(p.ft || 0) % files.length]] || SPR['hero-idle-1.png'];
   // shadow
   ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.ellipse(px, py + 2, 11, 4, 0, 0, 6.29); ctx.fill();
