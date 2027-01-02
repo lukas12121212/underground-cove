@@ -619,6 +619,7 @@ function pickupCheck() {
         float(l.x, l.y, l.name + ' → bag (B)', rc);
         sfx(1400, 0.15, 'triangle', 0.09); ring(l.x, l.y - 10, 4, 4, 30, rc, 2);
         l.dead = true;
+        if (bagOpen) renderPanels(); // open BAG refreshes immediately — no close/reopen needed
       }
     }
   }
@@ -1511,9 +1512,13 @@ function draw() {
     const im = SPR[e.files[e.frame % e.files.length]];
     if (im && im.complete && im.naturalWidth) {
       const sc = e.h / im.naturalHeight, w = im.naturalWidth * sc;
+      // DARK HOLLOW grade: the 0x72 pack is bright/comic — one shared filter
+      // pulls every enemy into the hero's dark palette (cheap, cached by GPU)
       if (e.hitFlash > 0) { ctx.save(); ctx.filter = 'brightness(2.2)'; }
+      else ctx.filter = 'brightness(0.85) saturate(0.6) contrast(1.1)';
       ctx.drawImage(im, px - w / 2, py - e.h, w, e.h);
       if (e.hitFlash > 0) ctx.restore();
+      ctx.filter = 'none';
       // HP bar only while damaged AND near the hero's torchlight —
       // bars over pitch-black walls looked like ghosts haunting the dark
       const near = Math.hypot(e.x - me.x, e.y - me.y) < 340;
