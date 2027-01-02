@@ -47,6 +47,8 @@ const FILES = [
   'hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png',
   'hero-attack-1.png', 'hero-attack-2.png', 'hero-attack-3.png', 'hero-attack-4.png', 'hero-attack-5.png',
   'hero-jump-1.png', 'hero-jump-2.png', 'hero-jump-3.png', 'hero-jump-4.png',
+  'hero-walk-down-1.png', 'hero-walk-down-2.png', 'hero-walk-down-3.png', 'hero-walk-down-4.png',
+  'hero-walk-up-1.png', 'hero-walk-up-2.png', 'hero-walk-up-3.png', 'hero-walk-up-4.png',
   'hero-hurt.png', 'hero-crouch.png',
   'skeleton-1.png', 'skeleton-4.png',
   'goblin_idle_anim_f0.png', 'goblin_run_anim_f0.png', 'goblin_run_anim_f1.png', 'goblin_run_anim_f2.png', 'goblin_run_anim_f3.png',
@@ -256,14 +258,24 @@ function startLevel(i, seed) {
   enemies = []; loot = []; floats = [];
   const r0 = rooms[0];
   me.x = (r0.cx - 0.5) * TS; me.y = (r0.cy - 0.5) * TS;
-  // STAIRS UP (▲): on floors below the first, spawn next to your arrival —
-  // step on it to go BACK one level (the way you came)
+  // STAIRS UP (▲): on floors below the first, place INSIDE the arrival room
+  // (top row was unreachable — against the wall), near your spawn, never on you
   if (i > 0) {
-    let ux = r0.x + 1, uy = r0.y;
-    if (map[uy][ux] === 1) ux = r0.x + 2;
-    if (map[uy] && map[uy][ux] === 0) map[uy][ux] = 6;
-    stairsUp = { x: ux * TS + TS / 2, y: uy * TS + TS / 2 };
+    const cand = [];
+    for (let yy = r0.y; yy < r0.y + r0.h && cand.length < 6; yy++)
+      for (let xx = r0.x; xx < r0.x + r0.w && cand.length < 6; xx++)
+        if (map[yy][xx] === 0) cand.push([xx, yy]);
+    // pick the free candidate FARTHEST from your spawn but inside the room
+    let best = null, bd = -1;
+    for (const [xx, yy] of cand) {
+      const d = Math.hypot(xx - r0.cx, yy - r0.cy);
+      if (d > bd) { bd = d; best = [xx, yy]; }
+    }
+    if (best) { map[best[1]][best[0]] = 6; stairsUp = { x: best[0] * TS + TS / 2, y: best[1] * TS + TS / 2 }; }
+    else stairsUp = null;
   } else stairsUp = null;
+  // never spawn ON the up-stairs (instant re-trigger loop)
+  if (stairsUp && Math.hypot(me.x - stairsUp.x, me.y - stairsUp.y) < TS) { me.x += TS; if (!bodyFree(me.x, me.y)) me.x -= TS * 2; }
   const L = LEVELS[i];
   // BOSS — sleeps in the last room, but OFFSET from the stairs corner
   const last = rooms[rooms.length - 1];
@@ -1290,8 +1302,13 @@ function drawPlayer(p, isMe) {
   // (vert is kept for compat but every state uses the same set — no mixing)
   let files;
   if (p.atkT > 0) files = ['hero-attack-1.png', 'hero-attack-2.png', 'hero-attack-3.png', 'hero-attack-4.png', 'hero-attack-5.png'];
-  else if (p.moving) files = ['hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png'];
-  else files = ['hero-idle-1.png', 'hero-idle-2.png', 'hero-idle-3.png', 'hero-idle-4.png'];
+  else if (p.moving) {
+    // directional walking: front frames walking down, back frames walking up,
+    // side frames (flipped by facing) walking left/right — one knight, 3 views
+    if (p.vert === 'front') files = ['hero-walk-down-1.png', 'hero-walk-down-2.png', 'hero-walk-down-3.png', 'hero-walk-down-4.png'];
+    else if (p.vert === 'back') files = ['hero-walk-up-1.png', 'hero-walk-up-2.png', 'hero-walk-up-3.png', 'hero-walk-up-4.png'];
+    else files = ['hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png'];
+  } else files = p.vert === 'front' ? ['hero-walk-down-1.png'] : p.vert === 'back' ? ['hero-walk-up-1.png'] : ['hero-idle-1.png', 'hero-idle-2.png', 'hero-idle-3.png', 'hero-idle-4.png'];
   const im = SPR[files[(p.ft || 0) % files.length]] || SPR['hero-idle-1.png'];
   // shadow
   ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.ellipse(px, py + 2, 11, 4, 0, 0, 6.29); ctx.fill();
@@ -1311,7 +1328,8 @@ function drawPlayer(p, isMe) {
         ctx.stroke();
       }
     }
-    if (p.face < 0) { ctx.translate(px, 0); ctx.scale(-1, 1); ctx.translate(-px, 0); }
+    // flip only the SIDE view — front/back views face the camera and must not mirror
+    if (p.face < 0 && p.vert === 'side') { ctx.translate(px, 0); ctx.scale(-1, 1); ctx.translate(-px, 0); }
     ctx.drawImage(im, px - w / 2, py - 48, w, 48);
     ctx.restore();
   }
