@@ -668,6 +668,52 @@ cv.addEventListener('mousedown', e => {
 window.addEventListener('mouseup', e => { if (e.button === 0) wantMove = false; });
 cv.addEventListener('contextmenu', e => e.preventDefault());
 
+// ---------- background music: SoundCloud widget (own track) ----------
+const SC_API = 'https://w.soundcloud.com/player/?url=';
+const COVE_TRACK = 'https://soundcloud.com/achtball_official/the-drowned-cove-soundtrack';
+const P_OPTS = '&color=%23231d2b&auto_play=true&hide_related=true&show_comments=false&show_user=false&show_reposts=false&visual=false';
+let scWidget = null, scOn = false, scVol = 30;
+function ensureCoveMusic() {
+  if (scWidget) return;
+  const f = document.getElementById('coveMusic');
+  const mk = () => {
+    if (!window.SC || !window.SC.Widget) { say('⚠ SoundCloud API not loaded — check your connection', 3000); return; }
+    scWidget = window.SC.Widget(f);
+    scWidget.bind(window.SC.Widget.Events.READY, () => {
+      try { scWidget.setVolume(scVol); } catch (e) { }
+      if (scOn) { try { scWidget.play(); } catch (e) { } }
+    });
+    if (scOn) { try { scWidget.play(); } catch (e) { } }
+  };
+  if (!f) {
+    const nf = document.createElement('iframe');
+    nf.id = 'coveMusic'; nf.width = '300'; nf.height = '166';
+    nf.scrolling = 'no'; nf.frameBorder = 'no'; nf.allow = 'autoplay';
+    nf.style.cssText = 'position:fixed;bottom:52px;left:12px;z-index:19;display:none;border-radius:12px;overflow:hidden;box-shadow:0 6px 24px #000a';
+    nf.src = SC_API + encodeURIComponent(COVE_TRACK) + P_OPTS;
+    document.body.appendChild(nf);
+  }
+  // widget API script may load after us — wait for window.SC (max 10s)
+  if (window.SC && window.SC.Widget) mk();
+  else {
+    let waited = 0;
+    const t = setInterval(() => {
+      if (window.SC && window.SC.Widget) { clearInterval(t); mk(); }
+      else if ((waited += 250) > 10000) { clearInterval(t); say('⚠ SoundCloud API not available', 2500); }
+    }, 250);
+  }
+}
+function coveMusicToggle() {
+  ensureCoveMusic();
+  const f = document.getElementById('coveMusic');
+  scOn = !scOn;
+  if (f) f.style.display = scOn ? 'block' : 'none';
+  if (scWidget) { try { scOn ? scWidget.play() : scWidget.pause(); scWidget.setVolume(scVol); } catch (e) { } }
+  // sticky volume retries: the widget sometimes ignores setVolume right after play
+  if (scOn) { let t = 0; const tick = () => { try { scWidget.setVolume(scVol); } catch (e) { } if (++t < 5) setTimeout(tick, 600); }; tick(); }
+  say(scOn ? '🎵 THE DROWNED COVE — playing' : '🎵 music off', 1600);
+}
+
 // ---------- audio ----------
 let AC = null;
 function sfx(f, d, type = 'square', v = 0.1) {
