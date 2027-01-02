@@ -28,7 +28,8 @@ setInterval(() => {
     if (!prev || (clients.get(prev)?.joinT || 0) < (q.joinT || 0)) newestByPid.set(q.pid, id);
   }
   const active = queue.filter(id => newestByPid.get(clients.get(id)?.pid) === id);
-  // group by wanted size AND private code (empty code = public matchmaking)
+  // group by wanted size AND private code; MULTIPLE lobbies can start in the
+  // same tick — different groups fill independently (industry standard)
   const groups = new Map();
   for (const id of active) {
     const q = clients.get(id); if (!q) continue;
@@ -45,7 +46,7 @@ setInterval(() => {
       started.push([roster, size]);
     }
   }
-  for (const [roster, size] of started) {
+  for (const [roster, size, key] of started) {
     const matchId = 'm' + Date.now() + Math.floor(Math.random() * 999);
     const seed = 1337 + Math.floor(Math.random() * 900000);
     const ids = new Set(roster);
@@ -59,12 +60,13 @@ setInterval(() => {
     }
     console.log('lobby started', matchId, 'size', size);
   }
-  // queue position updates
-  for (const [size, ids] of groups) {
+  // queue position updates — position within YOUR group only
+  for (const [key, ids] of groups) {
+    const size = parseInt(key, 10);
     ids.forEach((id, idx) => {
       const c = clients.get(id); if (!c) return;
       if (started.some(([r]) => r.includes(id))) return;
-      send(c.ws, { t: 'queued', pos: idx + 1, size, need: Math.max(0, size - ids.length) });
+      send(c.ws, { t: 'queued', pos: idx + 1, size, need: Math.max(0, size - ids.length), inQueue: queue.length });
     });
   }
 }, 1000);

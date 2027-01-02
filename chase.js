@@ -265,26 +265,47 @@ function renderLobby(m) {
   if (m.host) document.getElementById('goBtn').onclick = () => netSend({ t: 'start' });
 }
 function renderQueue(m) {
-  const el = document.getElementById('lobby');
+  // INLINE im Menu — kein Extra-Fenster. Menu-Elemente bleiben, die Queue-Karte
+  // erscheint darunter mit Live-Server-Health.
+  const el = document.getElementById('queueInfo');
   if (!el) return;
-  el.style.display = 'flex';
-  el.innerHTML = `<div style="border:2px solid #8a5a2a;border-radius:14px;padding:18px 22px;max-width:440px;margin:0 auto;background:rgba(12,8,10,0.94);box-shadow:0 0 40px #000a;text-align:center">
-    <div style="color:#e8a33d;font-weight:bold;letter-spacing:2px">⚔ IN QUEUE ⚔</div>
-    <div style="color:#c9b8a0;margin-top:10px">Position <b style="color:#ffd27a;font-size:20px">${m.pos}</b> of party size <b>${m.size}</b></div>
-    <div style="color:#7a6a5a;margin-top:6px;font-size:12px">${m.need > 0 ? 'waiting for ' + m.need + ' more knight' + (m.need > 1 ? 's' : '') + '...' : 'starting...'}</div>
-    <div style="margin:14px auto 4px;width:220px;height:8px;background:#1a1208;border:1px solid #4a3520;border-radius:5px;overflow:hidden">
-      <div style="width:${Math.min(100, (m.size - m.need) / m.size * 100)}%;height:100%;background:linear-gradient(90deg,#8a5a1a,#e8a33d);transition:width .4s"></div>
+  el.style.display = 'block';
+  const pct = Math.min(100, (m.size - m.need) / m.size * 100);
+  el.innerHTML = `<div style="margin-top:18px;border:1px solid #6a4a2a;border-radius:12px;padding:12px 18px;background:rgba(8,5,4,0.85);max-width:420px;text-align:left">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <span style="color:#e8a33d;font-weight:bold;letter-spacing:1px">⚔ IN QUEUE</span>
+      <button onclick="cancelQueue()" style="font-family:inherit;background:#2a0a0a;color:#ff7a6a;border:1px solid #7a2a2a;border-radius:8px;padding:5px 16px;cursor:pointer;font-size:12px">✖ Cancel</button>
     </div>
-    <button onclick="cancelQueue()" style="margin-top:16px;font-family:inherit;background:#2a0a0a;color:#ff7a6a;border:2px solid #7a2a2a;border-radius:10px;padding:9px 26px;cursor:pointer;letter-spacing:1px">✖ CANCEL</button>
-    <div style="color:#665;margin-top:10px;font-size:11px">the match starts when the party is full (or after 20s with 2+)</div>
- </div>`;
+    <div style="color:#c9b8a0;font-size:12px;margin-top:8px">Party <b>${m.size}</b> · Position <b style="color:#ffd27a">${m.pos}</b>${m.need > 0 ? ` · waiting for <b>${m.need}</b>` : ' · <b style="color:#8f8">starting…</b>'}</div>
+    <div style="margin:8px 0 2px;height:7px;background:#1a1208;border:1px solid #4a3520;border-radius:4px;overflow:hidden">
+      <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,#8a5a1a,#e8a33d);transition:width .4s"></div>
+    </div>
+    <div id="qHealth" style="color:#665;font-size:11px;margin-top:8px">server: checking…</div>
+  </div>`;
+  fetchHealth();
+}
+let healthTimer = null;
+function fetchHealth() {
+  clearTimeout(healthTimer);
+  const el = document.getElementById('qHealth');
+  if (!el) return;
+  const httpUrl = SERVER_WS.replace(/^ws/, 'http').replace(/\/ws\/?$/, '') + '/health';
+  fetch(httpUrl).then(r => r.json()).then(d => {
+    if (!document.getElementById('qHealth')) return;
+    const lobbies = d.lobbies || [];
+    el.innerHTML = `server <span style="color:#8f8">● healthy</span> · ${d.players} online · ${d.queue || 0} in queue · ${lobbies.length} live match${lobbies.length === 1 ? '' : 'es'}${lobbies.length ? ' <span style="color:#665">(' + lobbies.map(l => l.id + ':' + l.players + 'p').join(', ') + ')</span>' : ''}`;
+    healthTimer = setTimeout(fetchHealth, 3000); // live refresh
+  }).catch(() => {
+    if (document.getElementById('qHealth')) el.innerHTML = 'server <span style="color:#f66">● unreachable</span> — retrying…';
+    healthTimer = setTimeout(fetchHealth, 3000);
+  });
 }
 function cancelQueue() {
   netSend({ t: 'cancel' });
   net.wantCoop = false;
-  const el = document.getElementById('lobby');
+  clearTimeout(healthTimer);
+  const el = document.getElementById('queueInfo');
   if (el) { el.style.display = 'none'; el.innerHTML = ''; }
-  document.getElementById('menu').style.display = 'flex';
   say('Left the queue', 2000);
 }
 function joinRoom(code) {
@@ -308,6 +329,8 @@ function beginRun(level, seed, coop) {
   uiMode = 'play';
   const menuEl = document.getElementById('menu'); if (menuEl) menuEl.style.display = 'none';
   const lobbyEl = document.getElementById('lobby'); if (lobbyEl) { lobbyEl.style.display = 'none'; lobbyEl.innerHTML = ''; }
+  const qEl = document.getElementById('queueInfo'); if (qEl) { qEl.style.display = 'none'; qEl.innerHTML = ''; }
+  clearTimeout(healthTimer);
   game = { level, t: 0, danger: 0, kills: 0 };
   startLevel(level, seed);
 }
