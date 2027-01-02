@@ -243,7 +243,7 @@ function netConnect(cb, tryIdx = 0) {
     const ws = new WebSocket(SERVER_WS);
     net.ws = ws;
     ws.onopen = () => { net.connecting = false; net.on = true; localStorage.setItem('coveServerWs', SERVER_WS); cb && cb(true); };
-    ws.onclose = () => { net.on = false; if (uiMode === 'play') say('NET LOST — game keeps running solo', 2500); };
+    ws.onclose = () => { net.on = false; if (uiMode === 'play' && net.wantCoop) say('NET LOST — game keeps running solo', 2500); };
     ws.onerror = () => { };
     ws.onmessage = ev => {
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
@@ -1394,8 +1394,16 @@ function draw() {
     const bob = Math.sin(performance.now() / 250 + l.x) * 2;
     if (l.kind === 'gold') { ctx.fillStyle = '#ffd75a'; ctx.shadowColor = '#ffd75a'; ctx.shadowBlur = 6; ctx.beginPath(); ctx.arc(px, py + bob, 4, 0, 6.29); ctx.fill(); ctx.shadowBlur = 0; }
     else if (l.kind === 'potion') { ctx.fillStyle = '#ff6b8a'; ctx.shadowColor = '#ff6b8a'; ctx.shadowBlur = 6; ctx.fillRect(px - 3, py - 6 + bob, 6, 10); ctx.shadowBlur = 0; }
+    else if (l.kind === 'fragment') { // cult fragment: purple soul shard
+      ctx.fillStyle = '#c05aff'; ctx.shadowColor = '#c05aff'; ctx.shadowBlur = 9;
+      ctx.save(); ctx.translate(px, py + bob); ctx.rotate(performance.now() / 400);
+      ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(5, 0); ctx.lineTo(0, 7); ctx.lineTo(-5, 0); ctx.closePath(); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(px - 1, py - 3 + bob, 2, 4); ctx.shadowBlur = 0;
+    }
     else { // gear: glowing diamond in its rarity color
-      const c = RARITY[l.rar].c;
+      const rr = RARITY[l.rar] || RARITY[0];
+      const c = rr.c;
       ctx.save(); ctx.translate(px, py + bob); ctx.rotate(Math.PI / 4);
       ctx.fillStyle = c; ctx.shadowColor = c; ctx.shadowBlur = 10; ctx.fillRect(-5, -5, 10, 10); ctx.restore();
       if (l.rar >= 2) { ctx.fillStyle = c; ctx.font = 'bold 10px Consolas'; ctx.textAlign = 'center'; ctx.fillText(l.name, px, py - 14 + bob); ctx.textAlign = 'left'; }
@@ -1423,8 +1431,13 @@ function draw() {
       if (e.hitFlash > 0) { ctx.save(); ctx.filter = 'brightness(2.2)'; }
       ctx.drawImage(im, px - w / 2, py - e.h, w, e.h);
       if (e.hitFlash > 0) ctx.restore();
-      ctx.fillStyle = '#200a0a'; ctx.fillRect(px - 14, py - e.h - 8, 28, 4);
-      ctx.fillStyle = '#d33'; ctx.fillRect(px - 14, py - e.h - 8, 28 * Math.max(0, e.hp / e.maxhp), 4);
+      // HP bar only while damaged AND near the hero's torchlight —
+      // bars over pitch-black walls looked like ghosts haunting the dark
+      const near = Math.hypot(e.x - me.x, e.y - me.y) < 340;
+      if (near && e.hp < e.maxhp) {
+        ctx.fillStyle = '#200a0a'; ctx.fillRect(px - 14, py - e.h - 8, 28, 4);
+        ctx.fillStyle = '#d33'; ctx.fillRect(px - 14, py - e.h - 8, 28 * Math.max(0, e.hp / e.maxhp), 4);
+      }
     }
   }
   // ---- BOSS ----
@@ -1669,10 +1682,18 @@ function drawPlayer(p, isMe) {
     else files = ['hero-run-1.png', 'hero-run-2.png', 'hero-run-3.png', 'hero-run-4.png', 'hero-run-5.png', 'hero-run-6.png'];
   } else files = p.vert === 'front' ? ['hero-walk-down-1.png', 'hero-walk-down-2.png', 'hero-walk-down-3.png', 'hero-walk-down-4.png'] : p.vert === 'back' ? ['hero-walk-up-1.png', 'hero-walk-up-2.png', 'hero-walk-up-3.png', 'hero-walk-up-4.png'] : ['hero-idle-1.png', 'hero-idle-2.png', 'hero-idle-3.png', 'hero-idle-4.png'];
   const im = SPR[files[(p.ft || 0) % files.length]] || SPR['hero-idle-1.png'];
+  // ANCHOR SIZE: generated sheets have uneven frame crops — every frame of a
+  // set is drawn with the FIRST frame's dimensions, centered. Otherwise the
+  // knight's width jumps frame-to-frame (looks like two knights flickering).
+  const canon = SPR[files[0]] || im;
+  const sc = 48 / (canon.naturalHeight || 48), dw = (canon.naturalWidth || 32) * sc;
   // shadow
   ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.ellipse(px, py + 2, 11, 4, 0, 0, 6.29); ctx.fill();
   if (im && im.complete && im.naturalWidth) {
     const sc = 48 / im.naturalHeight, w = im.naturalWidth * sc;
+    // ANCHOR: draw at the FIRST frame's footprint so width never jumps
+    const cw = (canon.complete && canon.naturalWidth ? canon.naturalWidth : im.naturalWidth) * (48 / (canon.naturalHeight || im.naturalHeight));
+    const dx = px - cw / 2, ox = (cw - w) / 2; // center the actual frame inside the anchor box
     ctx.save();
     // slash arcs — layered crescent in swing direction
     if (p.atkT > 0) {
@@ -1689,7 +1710,7 @@ function drawPlayer(p, isMe) {
     }
     // flip only the SIDE view — front/back views face the camera and must not mirror
     if (p.face < 0 && p.vert === 'side') { ctx.translate(px, 0); ctx.scale(-1, 1); ctx.translate(-px, 0); }
-    ctx.drawImage(im, px - w / 2, py - 48, w, 48);
+    ctx.drawImage(im, dx + ox, py - 48, w, 48);
     ctx.restore();
   }
   if (!isMe) { ctx.strokeStyle = '#e8a33d'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(px, py, 13, 6, 0, 0, 6.29); ctx.stroke(); }
