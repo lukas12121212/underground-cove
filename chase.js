@@ -103,12 +103,19 @@ function genDungeon(level, seed) {
   // scattered rubble + bones (cosmetic, walkable)
   for (const r of rooms) for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++)
     if (map[y][x] === 0 && rnd() < 0.05) map[y][x] = 2;
-  // stairs DOWN in the LAST room (deeper = harder)
+  // stairs DOWN in the LAST room, OFF-CENTER (not where the boss sleeps)
   const last = rooms[rooms.length - 1];
-  const sx = Math.floor(last.cx), sy = Math.floor(last.cy);
+  let sx = Math.floor(last.x + 1), sy = Math.floor(last.y + 1); // corner, not center
+  if (map[sy][sx] === 1) { sx = Math.floor(last.cx); sy = Math.floor(last.cy); } // fallback center
   map[sy][sx] = 5;
-  stairs = { x: sx * TS + TS / 2, y: sy * TS + TS / 2, ti: 0, tj: 0 };
-  stairs.ti = sx; stairs.tj = sy;
+  stairs = { x: sx * TS + TS / 2, y: sy * TS + TS / 2, ti: sx, tj: sy };
+  // the boss must never spawn ON the stairs — park him at room center instead
+  if (Math.floor(last.cx) === sx && Math.floor(last.cy) === sy) {
+    map[sy][sx] = 0;
+    sx = Math.floor(last.x + 1); sy = Math.floor(last.y + 1);
+    if (map[sy]?.[sx] === 0) map[sy][sx] = 5;
+    stairs = { x: sx * TS + TS / 2, y: sy * TS + TS / 2, ti: sx, tj: sy };
+  }
 }
 const tileAt = (x, y) => map[Math.floor(y / TS)]?.[Math.floor(x / TS)];
 const solidAt = (x, y) => { const t = tileAt(x, y); return t === 1 || t === undefined; };
@@ -249,7 +256,7 @@ function startLevel(i, seed) {
   const r0 = rooms[0];
   me.x = (r0.cx - 0.5) * TS; me.y = (r0.cy - 0.5) * TS;
   const L = LEVELS[i];
-  // BOSS — sleeps in the last room until approached or attacked
+  // BOSS — sleeps in the last room, but OFFSET from the stairs corner
   const last = rooms[rooms.length - 1];
   monster = {
     boss: true, kind: L.boss, name: L.bossName, x: (last.cx + 0.5) * TS, y: (last.cy + 0.5) * TS,
@@ -523,11 +530,11 @@ function updateHook() {
     for (const p of net.peers.values()) {
       if (p.alive && Math.hypot(p.x - hook.x, p.y - 16 - hook.y) < 22) { hook.state = 'pull'; hook.target = p; hook.friendly = true; sfx(500, 0.1, 'triangle', 0.08); return; }
     }
+    // hook latches ANY wall — no minimum travel (rooms are small; a wall can
+    // be 20px away and the pull is still useful). 'out' -> 'pull' always.
     const hitWall = solidAt(hook.x, hook.y); // walls AND out-of-map count
-    if (hook.len > hook.max || hitWall) {
-      if (hitWall && hook.travel > 40) { hook.state = 'pull'; sfx(300, 0.12, 'square', 0.08); }
-      else hook.state = 'back';
-    }
+    if (hitWall) { hook.state = 'pull'; sfx(300, 0.12, 'square', 0.08); }
+    else if (hook.len > hook.max) hook.state = 'back';
   } else if (hook.state === 'pull') {
     if (hook.friendly) {
       const t = hook.target, tdx = me.x - t.x, tdy = me.y - t.y, td = Math.hypot(tdx, tdy) || 1;
