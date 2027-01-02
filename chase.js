@@ -156,6 +156,7 @@ const mkPlayer = () => ({
   face: 1, frame: 0, ft: 0, moving: false, alive: true, vert: 'side',
   xp: 0, level: 1, xpNext: 60, gold: 0, skillPts: 0,
   atkCd: 0, atkT: 0, atkDir: 0, dashCd: 0, dashT: 0, dashDir: 0, novaCd: 0, hookCd: 0, iT: 0,
+  bag: [], equip: { weapon: null, armor: null, ring: null, helm: null }, eqBonus: { atk: 0, hp: 0, mana: 0 },
   potions: 3, comboT: 0, comboStep: 0,
   sk: { might: 0, celerity: 0, sorcery: 0 },
   tree: { cleave: 0, bloodlust: 0, shadowstep: 0, tempest: 0, siphon: 0, ward: 0 },
@@ -360,11 +361,50 @@ function rollLoot(x, y, level) {
   // gear!
   const rar = R() < 0.04 ? 3 : R() < 0.16 ? 2 : R() < 0.45 ? 1 : 0;
   const it = ITEMS[Math.floor(R() * ITEMS.length)];
+  const stat = it.slot === 'armor' || it.slot === 'helm' ? 'hp' : it.slot === 'ring' ? 'mana' : 'atk';
+  const bonus = Math.ceil(rar * 4 + (1 + Math.floor(R() * (2 + level * 2))) * (stat === 'atk' ? 3 : stat === 'hp' ? 4 : 2));
   loot.push({
-    kind: 'gear', x, y, rar, slot: it.slot, icon: it.icon,
-    name: RARITY[rar].name.toUpperCase() + ' ' + it.text,
-    lvl: 1 + Math.floor(R() * (2 + level * 2))
+    kind: 'gear', x, y, rar, slot: it.slot, icon: it.icon, stat, bonus,
+    name: RARITY[rar].name.toUpperCase() + ' ' + it.text
   });
+}
+// ============================================================
+// ITEM SYSTEM — Diablo style: gear goes to the BAG (B),
+// equip via the CHARACTER sheet (C). One item per slot;
+// equipping swaps the old one back into the bag.
+// ============================================================
+function itemScore(it) { return it ? it.bonus : -1; }
+function equipItem(bagIdx) {
+  const it = me.bag[bagIdx];
+  if (!it) return;
+  const old = me.equip[it.slot];
+  me.equip[it.slot] = it;
+  me.bag.splice(bagIdx, 1);
+  if (old) me.bag.push(old);
+  applyEquip();
+  float(me.x, me.y - 40, it.name + ' equipped', RARITY[it.rar].c);
+  sfx(1200, 0.15, 'triangle', 0.1);
+  renderPanels(); // live-update open C/B panels
+}
+function unequipItem(slot) {
+  const it = me.equip[slot];
+  if (!it) return;
+  me.equip[slot] = null;
+  me.bag.push(it);
+  applyEquip();
+  sfx(500, 0.1, 'triangle', 0.07);
+  renderPanels();
+}
+function applyEquip() {
+  // recompute stat bonuses from equipped gear (base stats are untouched;
+  // bonuses live in me.eqBonus so nothing double-applies)
+  const old = me.eqBonus || { atk: 0, hp: 0, mana: 0 };
+  const b = { atk: 0, hp: 0, mana: 0 };
+  for (const s in me.equip) { const it = me.equip[s]; if (it) b[it.stat] += it.bonus; }
+  me.eqBonus = b;
+  me.bonusAtk = b.atk;
+  me.maxhp += b.hp - old.hp; if (b.hp < old.hp) me.hp = Math.min(me.hp, me.maxhp); else me.hp += b.hp - old.hp;
+  me.maxmana += b.mana - old.mana; me.mana = Math.min(me.mana, me.maxmana);
 }
 function pickupCheck() {
   for (const l of loot) {
@@ -372,12 +412,10 @@ function pickupCheck() {
       if (l.kind === 'gold') { me.gold += l.amount; float(l.x, l.y, '+' + l.amount + ' gold', '#ffd75a'); sfx(1300, 0.08, 'triangle', 0.07); l.dead = true; }
       else if (l.kind === 'potion') { me.potions++; float(l.x, l.y, '+1 potion', '#ff6b8a'); sfx(900, 0.1, 'triangle', 0.07); l.dead = true; }
       else {
-        // gear applies instantly if better
-        const stat = l.slot === 'armor' || l.slot === 'helm' ? 'maxhp' : l.slot === 'ring' ? 'maxmana' : 'atk';
-        const bonus = Math.ceil(l.rar * 4 + l.lvl * (stat === 'atk' ? 3 : stat === 'maxhp' ? 4 : 2));
-        if (stat === 'atk') me.bonusAtk = (me.bonusAtk || 0) + bonus;
-        else { me[stat] += bonus; if (stat === 'maxhp') me.hp += bonus; }
-        float(l.x, l.y, l.name + '  +' + bonus + ' ' + (stat === 'atk' ? 'ATK' : stat === 'maxhp' ? 'HP' : 'MANA'), RARITY[l.rar].c);
+        // gear -> BAG (equip via C)
+        if (me.bag.length >= 24) { float(l.x, l.y, 'BAG FULL!', '#ff5050'); continue; }
+        me.bag.push({ slot: l.slot, icon: l.icon, stat: l.stat, bonus: l.bonus, rar: l.rar, name: l.name });
+        float(l.x, l.y, l.name + ' → bag (B)', RARITY[l.rar].c);
         sfx(1400, 0.15, 'triangle', 0.09); ring(l.x, l.y - 10, 4, 4, 30, RARITY[l.rar].c, 2);
         l.dead = true;
       }
@@ -630,11 +668,57 @@ function toggleTree() {
  </div>`;
 }
 
+// ============================================================
+// CHARACTER (C) & BAG (B) panels — Diablo paper-doll UI
+// ============================================================
+let charOpen = false, bagOpen = false;
+function renderPanels() {
+ const cEl = document.getElementById('char'), bEl = document.getElementById('bag');
+ if (cEl) cEl.style.display = charOpen ? 'block' : 'none';
+ if (bEl) bEl.style.display = bagOpen ? 'block' : 'none';
+ if (charOpen && cEl) {
+   const slotBox = (slot, label) => {
+     const it = me.equip[slot];
+     const c = it ? RARITY[it.rar].c : '#3a3a3a';
+     return `<div style="border:2px solid ${c};border-radius:10px;padding:8px;width:96px;height:96px;text-align:center;cursor:pointer;background:#0a0705"
+       onclick="unequipItem('${slot}')" title="click to unequip">
+       <div style="font-size:30px">${it ? it.icon : '·'}</div>
+       <div style="color:${it ? c : '#555'};font-size:10px;margin-top:4px">${it ? it.name : label}</div>
+       ${it ? `<div style="color:#9ab;font-size:10px">+${it.bonus} ${({ atk: 'ATK', hp: 'HP', mana: 'MANA' })[it.stat]}</div>` : ''}</div>`;
+   };
+   cEl.innerHTML = `<div style="position:fixed;top:60px;left:12px;border:2px solid #6a4a2a;border-radius:14px;padding:14px;background:rgba(10,6,5,0.96);width:270px;z-index:8;box-shadow:0 0 40px #000">
+     <div style="color:#e8a33d;font-weight:bold">CHARACTER <span style="color:#766;font-size:11px">(C closes)</span></div>
+     <div style="color:#c9b8a0;font-size:12px;margin:6px 0">LEVEL ${me.level} KNIGHT</div>
+     <div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0">
+       ${slotBox('weapon', 'WEAPON')}${slotBox('armor', 'ARMOR')}${slotBox('ring', 'RING')}${slotBox('helm', 'HELM')}
+     </div>
+     <div style="color:#9ab;font-size:12px;line-height:1.7">
+       ❤ HP <b style="color:#ff6b6b">${Math.round(me.hp)}/${me.maxhp}</b><br>
+       ✦ MANA <b style="color:#7a8aff">${me.mana | 0}/${me.maxmana}</b><br>
+       ⚔ ATTACK <b style="color:#ffd75a">${22 + me.sk.might * 9 + (me.bonusAtk || 0)}</b><br>
+       🪙 GOLD <b style="color:#ffd75a">${me.gold}</b><br>
+       🧪 POTIONS <b>${me.potions}</b>
+     </div></div>`;
+ }
+ if (bagOpen && bEl) {
+   const cells = me.bag.map((it, i) => `<div style="border:2px solid ${RARITY[it.rar].c};border-radius:8px;width:52px;height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;background:#0a0705"
+     onclick="equipItem(${i})" title="${it.name} +${it.bonus} ${({ atk: 'ATK', hp: 'HP', mana: 'MANA' })[it.stat]} — click to equip">
+     <span style="font-size:20px">${it.icon}</span><span style="font-size:9px;color:${RARITY[it.rar].c}">+${it.bonus}</span></div>`);
+   while (cells.length < 12) cells.push('<div style="border:1px solid #2a2018;border-radius:8px;width:52px;height:52px;background:#060403"></div>');
+   bEl.innerHTML = `<div style="position:fixed;top:60px;right:12px;border:2px solid #6a4a2a;border-radius:14px;padding:14px;background:rgba(10,6,5,0.96);width:300px;z-index:8;box-shadow:0 0 40px #000">
+     <div style="color:#e8a33d;font-weight:bold">BAG ${me.bag.length}/24 <span style="color:#766;font-size:11px">(B closes)</span></div>
+     <div style="color:#866;font-size:11px;margin:4px 0 8px">click an item to equip it (swaps with what you wear)</div>
+     <div style="display:flex;flex-wrap:wrap;gap:6px">${cells.join('')}</div></div>`;
+ }
+}
+function toggleChar() { charOpen = !charOpen; if (charOpen) bagOpen = false; renderPanels(); sfx(600, 0.08, 'triangle', 0.06); }
+function toggleBag() { bagOpen = !bagOpen; if (bagOpen) charOpen = false; renderPanels(); sfx(600, 0.08, 'triangle', 0.06); }
+
 // ---------- input ----------
 function onKeyDown(e) {
   const k = e.code || e.key;
   keys[k] = true;
-  const gameKeys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ', 'KeyK', 'KeyM', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'ShiftLeft', 'ShiftRight', 'Enter'];
+  const gameKeys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ', 'KeyK', 'KeyM', 'KeyC', 'KeyB', 'Tab', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'ShiftLeft', 'ShiftRight', 'Enter'];
   if (gameKeys.includes(e.code) || gameKeys.includes(e.key)) e.preventDefault();
   if (uiMode !== 'play') return;
   // ===== DIABLO-STYLE BINDS =====
@@ -649,14 +733,16 @@ function onKeyDown(e) {
   if ((e.code === 'KeyE' || e.key === 'e') && !e.repeat) grannyInteract();
   if ((e.code === 'KeyM' || e.key === 'm') && !e.repeat) coveMusicToggle();
   if ((e.code === 'KeyK' || e.key === 'k') && !e.repeat) { spendSkill(['might', 'celerity', 'sorcery', 'cleave', 'bloodlust', 'shadowstep', 'tempest', 'siphon', 'ward'][me.skillMenu || 0]); me.skillMenu = ((me.skillMenu || 0) + 1) % 9; }
-  if (e.code === 'Tab' || e.key === 'Tab') { e.preventDefault(); toggleTree(); }
-  if (e.code === 'Escape' || e.key === 'Escape') { me.alive = true; }
+  if (e.code === 'Tab' || e.key === 'Tab') { e.preventDefault(); toggleTree(); return; }
+  if ((e.code === 'KeyC' || e.key === 'c') && !e.repeat) toggleChar();
+  if ((e.code === 'KeyB' || e.key === 'b') && !e.repeat) toggleBag();
+  if (e.code === 'Escape' || e.key === 'Escape') { charOpen = false; bagOpen = false; treeOpen = false; renderPanels(); if (document.getElementById('tree')) document.getElementById('tree').style.display = 'none'; }
 }
 function onKeyUp(e) { keys[e.code || e.key] = false; }
+// ONE registration only — window+document double-binding made toggle keys
+// (TAB/C/B) fire twice per press: open-then-instantly-closed.
 window.addEventListener('keydown', onKeyDown, true);
 window.addEventListener('keyup', onKeyUp, true);
-document.addEventListener('keydown', onKeyDown, true);
-document.addEventListener('keyup', onKeyUp, true);
 cv.addEventListener('mousedown', e => {
   e.preventDefault();
   if (uiMode !== 'play') return;
@@ -689,7 +775,9 @@ function ensureCoveMusic() {
     const nf = document.createElement('iframe');
     nf.id = 'coveMusic'; nf.width = '300'; nf.height = '166';
     nf.scrolling = 'no'; nf.frameBorder = 'no'; nf.allow = 'autoplay';
-    nf.style.cssText = 'position:fixed;bottom:52px;left:12px;z-index:19;display:none;border-radius:12px;overflow:hidden;box-shadow:0 6px 24px #000a';
+    // HIDDEN player: music is controlled with M only — the widget itself
+    // stays invisible (no SoundCloud UI popping over the game)
+    nf.style.cssText = 'position:fixed;bottom:52px;left:12px;width:300px;height:166px;border:0;opacity:0;pointer-events:none;z-index:-1';
     nf.src = SC_API + encodeURIComponent(COVE_TRACK) + P_OPTS;
     document.body.appendChild(nf);
   }
@@ -705,13 +793,12 @@ function ensureCoveMusic() {
 }
 function coveMusicToggle() {
   ensureCoveMusic();
-  const f = document.getElementById('coveMusic');
   scOn = !scOn;
-  if (f) f.style.display = scOn ? 'block' : 'none';
+  // the widget stays hidden — M just plays/pauses
   if (scWidget) { try { scOn ? scWidget.play() : scWidget.pause(); scWidget.setVolume(scVol); } catch (e) { } }
   // sticky volume retries: the widget sometimes ignores setVolume right after play
   if (scOn) { let t = 0; const tick = () => { try { scWidget.setVolume(scVol); } catch (e) { } if (++t < 5) setTimeout(tick, 600); }; tick(); }
-  say(scOn ? '🎵 THE DROWNED COVE — playing' : '🎵 music off', 1600);
+  say(scOn ? '🎵 THE DROWNED COVE — playing (M to stop)' : '🎵 music off', 1600);
 }
 
 // ---------- audio ----------

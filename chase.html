@@ -171,10 +171,10 @@
 	<div id="menu">
 	<h1>DARK HOLLOW</h1>
 	<div class="sub">UNDERGROUND COVE · DIABLO MODE</div>
-	<button onclick="startSolo()">🔥 DESCEND SOLO</button>
+	<button onclick="startSolo(); this.blur()">🔥 DESCEND SOLO</button>
 	<div style="height:10px"></div>
 	<input id="roomCode" maxlength="6" placeholder="CODE" value="COVE">
-	<button onclick="joinRoom(document.getElementById('roomCode').value || 'COVE')">🧑‍🤝‍🧑 PLAY CO-OP</button>
+	<button onclick="joinRoom(document.getElementById('roomCode').value || 'COVE'); this.blur()">🧑‍🤝‍🧑 PLAY CO-OP</button>
 	<div class="hint">
 			WASD move · LMB strike (hold = walk) · <b>1</b> strike · <b>2</b> dash · <b>3</b> nova · <b>4</b> hook ·
 			SPACE potion · E talk · TAB skill tree · M music<br>
@@ -185,8 +185,10 @@
 
 	<div id="lobby"></div>
 	<div id="tree" style="display:none"></div>
+	<div id="char" style="display:none"></div>
+	<div id="bag" style="display:none"></div>
 	<script src="https://w.soundcloud.com/player/api.js"></script>
-	<script src="chase.js?v=8">/* version bump forces refresh after every deploy */</script>
+	<script src="chase.js?v=10">/* version bump forces refresh after every deploy */</script>
 </body>
 
 </html>
