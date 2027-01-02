@@ -36,7 +36,10 @@ const CANDIDATE_WS = [
   localStorage.getItem('coveServerWs'),
   'wss://cove-server.onrender.com/ws',
   'wss://underground-cove-server.onrender.com/ws',
-  'ws://127.0.0.1:8090'
+  'ws://127.0.0.1:8090',
+  'ws://127.0.0.1:8091/ws',
+  'ws://127.0.0.1:8091',
+  'ws://127.0.0.1:8090/ws'
 ].filter(Boolean);
 let SERVER_WS = CANDIDATE_WS[0], SERVER_HTTP = (window.COVE_SERVER_HTTP || SERVER_WS.replace(/\/ws\/?$/, '').replace(/^ws/, 'http'));
 
@@ -64,7 +67,11 @@ const FILES = [
   'big_zombie_run_anim_f0.png', 'big_zombie_run_anim_f1.png', 'big_zombie_run_anim_f2.png', 'big_zombie_run_anim_f3.png',
   'big_demon_idle_anim_f0.png', 'big_demon_idle_anim_f1.png', 'big_demon_idle_anim_f2.png', 'big_demon_idle_anim_f3.png',
   'big_demon_run_anim_f0.png', 'big_demon_run_anim_f1.png', 'big_demon_run_anim_f2.png', 'big_demon_run_anim_f3.png',
-  'doc.png', 'pumpkin_dude.png', 'ghost-1.png', 'ghost-2.png', 'ghost-3.png', 'ghost-4.png'
+  'doc.png', 'pumpkin_dude.png', 'ghost-1.png', 'ghost-2.png', 'ghost-3.png', 'ghost-4.png',
+  'necromancer_anim_f0.png', 'necromancer_anim_f1.png', 'necromancer_anim_f2.png', 'necromancer_anim_f3.png',
+  'imp_idle_anim_f0.png', 'imp_idle_anim_f1.png', 'imp_idle_anim_f2.png', 'imp_idle_anim_f3.png',
+  'imp_run_anim_f0.png', 'imp_run_anim_f1.png', 'imp_run_anim_f2.png', 'imp_run_anim_f3.png',
+  'enemy-death-1.png', 'enemy-death-2.png', 'enemy-death-3.png', 'enemy-death-4.png', 'enemy-death-5.png'
 ];
 FILES.forEach(n => { const i = new Image(); i.src = 'assets/' + n; SPR[n] = i; });
 
@@ -185,7 +192,7 @@ const mkPlayer = () => ({
   tree: { cleave: 0, bloodlust: 0, shadowstep: 0, tempest: 0, siphon: 0, ward: 0 },
   aim: 0
 });
-let me = mkPlayer(), game = null, enemies = [], loot = [], particles = [], floats = [], rings = [], grannies = [];
+let me = mkPlayer(), game = null, enemies = [], loot = [], particles = [], floats = [], rings = [], granniesQ = [], corpses = [];
 let monster = null, monsterKilled = 0;
 const keys = {};
 let camX = 0, camY = 0, shake = 0, msgT = 0, hitStop = 0, trauma = 0;
@@ -234,7 +241,7 @@ function netConnect(cb, tryIdx = 0) {
     // if this candidate never opens, fall through to the next one (the
     // browser fires 'error' + 'close' on a 404 handshake, which triggers the
     // onclose path first — then this timeout makes sure we still advance)
-    setTimeout(() => { if (!net.on) { net.connecting = false; try { ws.close(); } catch (e) { } netConnect(cb, tryIdx + 1); } }, 4000);
+    setTimeout(() => { if (!net.on) { net.connecting = false; try { ws.close(); } catch (e) { } netConnect(cb, tryIdx + 1); } }, 1200);
   } catch (e) { net.connecting = false; netConnect(cb, tryIdx + 1); }
 }
 function netSend(o) { if (net.on && net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify(o)); }
@@ -259,8 +266,9 @@ function joinRoom(code) {
   net.name = 'knight' + ((R() * 90 + 10) | 0);
   net.room = (code || 'COVE').toUpperCase().slice(0, 6);
   net.wantCoop = true;
+  net.size = window.PARTY_SIZE || 4; // party size for the lobby display (2 or 4)
   net.connecting = false; // allow a fresh dial even if an earlier attempt is pending
-  netConnect(() => { netSend({ t: 'room', room: net.room, name: net.name }); say('Entering the dungeon code ' + net.room + '...', 3000); });
+  netConnect(() => { netSend({ t: 'room', room: net.room, name: net.name, size: net.size }); say('Entering the dungeon code ' + net.room + '...', 3000); });
 }
 
 // ---------- start ----------
@@ -323,6 +331,8 @@ const KINDS = {
   goblin: { hp: 22, dmg: 8, speed: 1.9, xp: 12, files: ['goblin_run_anim_f0.png', 'goblin_run_anim_f1.png', 'goblin_run_anim_f2.png', 'goblin_run_anim_f3.png'], h: 34 },
   wizzard: { hp: 30, dmg: 13, speed: 1.0, xp: 20, ranged: true, files: ['wizzard_m_run_anim_f0.png', 'wizzard_m_run_anim_f1.png', 'wizzard_m_run_anim_f2.png', 'wizzard_m_run_anim_f3.png'], h: 40 },
   chort: { hp: 45, dmg: 12, speed: 1.25, xp: 24, files: ['chort_run_anim_f0.png', 'chort_run_anim_f1.png', 'chort_run_anim_f2.png', 'chort_run_anim_f3.png'], h: 42 },
+  imp: { hp: 16, dmg: 6, speed: 2.2, xp: 10, files: ['imp_run_anim_f0.png', 'imp_run_anim_f1.png', 'imp_run_anim_f2.png', 'imp_run_anim_f3.png'], h: 28, dropsFragment: true },
+  necromancer: { hp: 60, dmg: 15, speed: 1.1, xp: 40, ranged: true, files: ['necromancer_anim_f0.png', 'necromancer_anim_f1.png', 'necromancer_anim_f2.png', 'necromancer_anim_f3.png'], h: 46, dropsFragment: true },
   skeleton: { hp: 26, dmg: 9, speed: 1.55, xp: 15, files: ['skeleton-1.png', 'skeleton-4.png'], h: 38 }
 };
 function spawnPacks(level) {
@@ -340,14 +350,39 @@ function spawnPacks(level) {
         kind, x: anchor.x + (R() - .5) * TS * 2, y: anchor.y + (R() - .5) * TS * 2,
         hp: K.hp * (1 + level * 0.35), maxhp: K.hp * (1 + level * 0.35), dmg: K.dmg * (0.7 + level * 0.3),
         speed: K.speed * (1 + level * 0.06), xp: K.xp, files: K.files, h: K.h, ranged: K.ranged,
-        frame: 0, ft: 0, cool: 0, stun: 0, hitFlash: 0, alive: true
+        dropsFragment: K.dropsFragment, frame: 0, ft: 0, cool: 0, stun: 0, hitFlash: 0, alive: true
+      });
+    }
+  }
+  // ===== CULT PACKS (from Drovik Kings) =====
+  // A necromancer leads a circle of imps — a cult procession. The necromancer
+  // casts from range, imps swarm. Both drop CULT FRAGMENTS for quests.
+  const nCult = 2 + Math.min(level, 2);
+  for (let p = 0; p < nCult; p++) {
+    const anchor = findOpen();
+    const NK = KINDS.necromancer, IK = KINDS.imp;
+    enemies.push({
+      kind: 'necromancer', x: anchor.x, y: anchor.y,
+      hp: NK.hp * (1 + level * 0.3), maxhp: NK.hp * (1 + level * 0.3),
+      dmg: NK.dmg * (0.7 + level * 0.3), speed: NK.speed * (1 + level * 0.05),
+      xp: NK.xp, files: NK.files, h: NK.h, ranged: true, dropsFragment: true, isCult: true,
+      frame: 0, ft: 0, cool: 0, stun: 0, hitFlash: 0, alive: true, wx: anchor.x, wy: anchor.y
+    });
+    const nImps = 2 + Math.floor(R() * 3);
+    for (let k = 0; k < nImps; k++) {
+      const a = (k / nImps) * Math.PI * 2;
+      enemies.push({
+        kind: 'imp', x: anchor.x + Math.cos(a) * TS * 1.2, y: anchor.y + Math.sin(a) * TS * 1.2,
+        hp: IK.hp * (1 + level * 0.3), maxhp: IK.hp * (1 + level * 0.3),
+        dmg: IK.dmg * (0.7 + level * 0.3), speed: IK.speed * (1 + level * 0.05),
+        xp: IK.xp, files: IK.files, h: IK.h, dropsFragment: true, isCult: true,
+        frame: 0, ft: 0, cool: 0, stun: 0, hitFlash: 0, alive: true, wx: anchor.x, wy: anchor.y
       });
     }
   }
 }
 
 // ===== GRANNIES — quest NPCs from the old cove, now in the dark =====
-let granniesQ = [];
 const GRANNY_NAMES = ['Agnes', 'Mabel', 'Edith', 'Doris', 'Winnie'];
 const GRANNY_QUESTS = [
   { text: 'These DEVILS took my knitting circle! Slay 5 of them, dear.', kind: 'kills', need: 5, reward: 80 },
@@ -460,6 +495,7 @@ function pickupCheck() {
     if (Math.hypot(l.x - me.x, l.y - me.y) < 26) {
       if (l.kind === 'gold') { me.gold += l.amount; float(l.x, l.y, '+' + l.amount + ' gold', '#ffd75a'); sfx(1300, 0.08, 'triangle', 0.07); l.dead = true; }
       else if (l.kind === 'potion') { me.potions++; float(l.x, l.y, '+1 potion', '#ff6b8a'); sfx(900, 0.1, 'triangle', 0.07); l.dead = true; }
+      else if (l.kind === 'fragment') { me.fragments = (me.fragments || 0) + 1; float(l.x, l.y, '+1 cult fragment', '#c05aff'); sfx(1100, 0.1, 'sine', 0.08); l.dead = true; }
       else {
         // gear -> BAG (equip via C)
         if (me.bag.length >= 24) { float(l.x, l.y, 'BAG FULL!', '#ff5050'); continue; }
@@ -508,6 +544,13 @@ function damageEnemy(e, dmg, color, crit) {
     grantXp(e.xp || 14);
     burst(e.x, e.y - 10, '#c8b0a0', 14);
     sfx(120, 0.2, 'sawtooth', 0.1);
+    // DEATH ANIMATION — the enemy collapses instead of vanishing
+    corpses.push({ x: e.x, y: e.y, files: e.files, h: e.h, t: 0, frame: 0, dir: e.kind === 'skeleton' ? 2 : 5 });
+    // CULT FRAGMENTS — imp/necromancer kills drop quest fragments
+    if (e.dropsFragment) {
+      const n = e.kind === 'necromancer' ? 2 : 1;
+      for (let i = 0; i < n; i++) loot.push({ kind: 'fragment', x: e.x + (R() - .5) * 20, y: e.y + (R() - .5) * 20 });
+    }
     rollLoot(e.x, e.y, game.level);
     // TREE: bloodlust — kills in a combo chain give extra xp
     if (me.comboT > 0 && me.tree.bloodlust) grantXp(me.tree.bloodlust * 6);
@@ -842,7 +885,7 @@ function onKeyDown(e) {
   // LMB = attack (also hold-to-walk) · RMB = dash · 1/2/3/4 = ability bar
   // E = talk · SPACE = potion · TAB = skill tree
   if (e.code === 'Digit1' || e.key === '1') { if (!e.repeat) attack(); }
-  if (e.code === 'Digit2' || e.key === '2') { if (!e.repeat) dash(); }
+  if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { if (!e.repeat) dash(); } // SHIFT = dash/sprint
   if (e.code === 'Digit3' || e.key === '3') { if (!e.repeat) nova(); }
   if (e.code === 'Digit4' || e.key === '4') { if (!e.repeat) fireHook(); }
   if ((e.code === 'KeyQ' || e.key === 'q') && !e.repeat) attack(); // Q = attack (legacy)
@@ -1400,7 +1443,7 @@ function draw() {
 // ============================================================
 const ABILITIES = [
   { key: '1', icon: null, drawIcon: 'sword', name: 'STRIKE', cd: () => me.atkCd, cdMax: () => 18, mana: 0, use: attack },
-  { key: '2', icon: null, drawIcon: 'boot', name: 'DASH', cd: () => me.dashCd, cdMax: () => 90, mana: 0, use: dash },
+  { key: '2', icon: null, drawIcon: 'boot', hint: 'SHIFT', name: 'DASH', cd: () => me.dashCd, cdMax: () => 90, mana: 0, use: dash },
   { key: '3', icon: null, drawIcon: 'nova', name: 'NOVA', cd: () => me.novaCd, cdMax: () => 240, mana: 20, use: nova },
   { key: '4', icon: null, drawIcon: 'hook', hint: 'RMB', name: 'HOOK', cd: () => me.hookCd, cdMax: () => 70, mana: 0, use: fireHook }
 ];
@@ -1486,11 +1529,11 @@ function drawAbilityBar() {
     const cd = a.cd();
     const desc = {
       STRIKE: 'Swift sword swing in the aim direction. Chain 3 hits for a FINISHER.',
-      DASH: 'Shadow dash — blink through danger, brief invulnerability.',
+      DASH: 'Shadow dash — quick sprint burst with brief invulnerability.',
       NOVA: 'Arcane burst damaging everything around you. Costs 20 mana.',
       HOOK: 'Grapple: latches walls (pulls you) or yanks an enemy to you. Press again to release.'
     }[a.name];
-    const lines = [a.name, desc, (a.hint ? 'Right mouse click' : 'Key ' + a.key) + (a.mana ? ' · ' + a.mana + ' mana' : ''),
+    const lines = [a.name, desc, (a.hint || 'Key ' + a.key) + (a.mana ? ' · ' + a.mana + ' mana' : ''),
       cd > 0 ? 'Recharging: ' + (cd / 60).toFixed(1) + 's' : 'READY'];
     ctx.font = '12px Consolas';
     const tw = Math.max(...lines.map(l => ctx.measureText(l).width)) + 16;
@@ -1559,7 +1602,7 @@ function drawHUD() {
     ${bar(300, me.mana / me.maxmana * 100, '#0d1220', '#2a3a5a', 'linear-gradient(90deg,#2a5acc,#5a8cff)')}
     <div style="height:3px"></div>
     ${bar(300, xpPct, '#1a1a10', '#5a4a2a', 'linear-gradient(90deg,#8a6a1a,#ffd75a)')}
-    <div style="font-size:10px;color:#7a6a5a;margin-top:5px;letter-spacing:0.5px">WASD · LMB strike · RMB hook · 1-3 abilities · SPACE potion · E talk · C char · B bag · TAB skills · M music</div>
+    <div style="font-size:10px;color:#7a6a5a;margin-top:5px;letter-spacing:0.5px">WASD · LMB strike · RMB hook · SHIFT dash · 1/3 abilities · SPACE potion · E talk · C char · B bag · TAB skills · M music</div>
  </div>`;
 }
 function loop() { update(); draw(); requestAnimationFrame(loop); }

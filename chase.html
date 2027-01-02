@@ -174,10 +174,15 @@
 	<button onclick="startSolo(); this.blur()">🔥 DESCEND SOLO</button>
 	<div style="height:10px"></div>
 	<input id="roomCode" maxlength="6" placeholder="CODE" value="COVE">
+	<div style="display:flex;gap:8px;align-items:center;margin:6px">
+		<span style="color:#7a6a5a;font-size:12px">PARTY:</span>
+		<button id="sz2" onclick="setParty(2)" style="padding:6px 16px;font-size:13px">👥 2</button>
+		<button id="sz4" onclick="setParty(4)" style="padding:6px 16px;font-size:13px;border-color:#e8a33d;color:#ffd27a">👥👥 4</button>
+	</div>
 	<button onclick="joinRoom(document.getElementById('roomCode').value || 'COVE'); this.blur()">🧑‍🤝‍🧑 PLAY CO-OP</button>
 	<div class="hint">
-			WASD move · LMB strike (hold = walk) · <b>1</b> strike · <b>2</b> dash · <b>3</b> nova · <b>4</b> hook ·
-			SPACE potion · E talk · TAB skill tree · M music<br>
+			WASD move · LMB strike (hold = walk) · <b>RMB</b> hook · <b>SHIFT</b> dash · <b>1</b> strike · <b>3</b> nova ·
+			SPACE potion · E talk · C character · B bag · TAB skill tree · M music<br>
 			Slay the horde, loot gold &amp; gear, kill the floor boss, take the stairs ▼ — three floors
 			deeper with every loop. Friends join with the same code (max 4).
 	</div>
@@ -187,8 +192,17 @@
 	<div id="tree" style="display:none"></div>
 	<div id="char" style="display:none"></div>
 	<div id="bag" style="display:none"></div>
+	<script>
+		function setParty(n) {
+			document.getElementById('sz2').style.borderColor = n === 2 ? '#e8a33d' : '#6a3a12';
+			document.getElementById('sz2').style.color = n === 2 ? '#ffd27a' : '#ffb060';
+			document.getElementById('sz4').style.borderColor = n === 4 ? '#e8a33d' : '#6a3a12';
+			document.getElementById('sz4').style.color = n === 4 ? '#ffd27a' : '#ffb060';
+			window.PARTY_SIZE = n;
+		}
+	</script>
 	<script src="https://w.soundcloud.com/player/api.js"></script>
-	<script src="chase.js?v=14">/* version bump forces refresh after every deploy */</script>
+	<script src="chase.js?v=15">/* version bump forces refresh after every deploy */</script>
 </body>
 
 </html>

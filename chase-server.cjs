@@ -70,17 +70,19 @@ function handle(c, m) {
     case 'room': {
       c.room = (m.room || 'COVE').toUpperCase().slice(0, 6);
       c.name = (m.name || 'knight').slice(0, 12);
+      // lobby size: 2 or 4 (streamer sets it; viewers join the same code)
+      if (m.size === 2 || m.size === 4) c.wantSize = m.size;
       const room = [...clients.values()].filter(o => o.room === c.room);
       // first joiner = host
       const hostId = room[0].id;
       broadcastRoom(c.room, { t: 'joined', id: c.id });
       for (const o of room) {
-        send(o.ws, { t: 'room', room: c.room, host: o.id === hostId, count: room.length,
+        send(o.ws, { t: 'room', room: c.room, host: o.id === hostId, count: room.length, size: room[0].wantSize || 4,
           peers: room.filter(q => q !== o).map(q => ({ id: q.id, name: q.name, x: q.x, y: q.y, alive: q.alive })) });
       }
       break;
     }
-    case 'start': { // host only: everyone gets same seed + level
+    case 'start': { // host only: everyone gets same seed + level + same character
       const room = [...clients.values()].filter(o => o.room === c.room);
       if (c.id !== room[0].id) break;
       const seed = 1000 + Math.floor(Math.random() * 90000);
